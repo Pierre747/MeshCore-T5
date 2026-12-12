@@ -276,6 +276,18 @@ est alimenté dès le début de `app_main`, comme dans le firmware d’usine.
   recalcule le flou à chaque image, et les grands panneaux en avaient de 30
   à 40 px.
 
+## Depuis la 0.9.3
+
+- **Correctif : la 0.9.2 ne démarrait pas.** Six secondes après le
+  démarrage, juste après la réponse de l'ESP32-C6, la Tab5 s'arrêtait sur
+  une vérification de FreeRTOS (`configASSERT` dans
+  `vPortExitCriticalMultiCore`, appelée par le suivi de la mémoire par
+  tâche d'ESP-IDF pendant un `realloc`) et l'écran clignotait en cyan.
+  `CONFIG_HEAP_TASK_TRACKING` est retiré, avec la ligne « held by » qu'il
+  permettait. À la place, sous 70 Ko de RAM interne libre, une ligne
+  `internal RAM low: … KB free, DMA-capable … KB (largest block … KB)` au
+  plus toutes les 30 s. Le reste de la 0.9.2 est inchangé.
+
 ## Depuis la 0.9.2
 
 - **RAM interne rendue par la carte** : le journal 0.9.1 finissait à 54 Ko
@@ -284,9 +296,9 @@ est alimenté dès le début de `app_main`, comme dans le firmware d’usine.
   téléchargement gardée ouverte est maintenant fermée après 20 s sans
   requête. Les fils de fond (tuiles, téléchargements, vérifications) ont
   leur pile en PSRAM : 24 Ko de RAM interne chacun rendus. Quand la RAM
-  interne passe sous 90 Ko, le journal dit quelles tâches la tiennent
-  (`internal RAM: … held by …`, au plus toutes les 30 s ;
-  `CONFIG_HEAP_TASK_TRACKING`).
+  interne passe sous 90 Ko, le journal disait quelles tâches la tenaient
+  (`CONFIG_HEAP_TASK_TRACKING`) : retiré en 0.9.3, il bloquait le
+  démarrage.
 - **L'écran avant le travail de fond** : la tâche LVGL tournait en
   priorité 1, sous les fils qui téléchargent et décodent les tuiles
   (priorité 5) ; elle passe à 3, ces fils à 2.

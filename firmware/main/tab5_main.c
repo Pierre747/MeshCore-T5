@@ -40,7 +40,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_heap_caps.h"
-#include "esp_heap_task_info.h"
 #include "esp_pthread.h"
 #include "esp_system.h"
 #include <stdio.h>
@@ -324,56 +323,22 @@ static void log_tasks(void)
 #endif
 }
 
-/* Who holds the internal RAM (0.9.2): the 0.9.1 log ended at 54 KB free
- * after browsing the map, the map's downloads stopped for want of DMA RAM,
- * and nothing said which task kept it. Told when the free internal RAM is
- * under 90 KB, at most every 30 s: the five tasks holding the most. */
-#if CONFIG_HEAP_TASK_TRACKING
+/* Internal RAM low (0.9.3): said once every 30 s under 70 KB, with the
+ * largest block. (0.9.2 named the tasks holding it with ESP-IDF's heap
+ * task tracking, which crashed the Tab5 in a loop at start: removed.) */
 static void log_ram_holders(void)
 {
-    enum { MAX_TOTALS = 40, MAX_TASKS = 40 };
-    static heap_task_totals_t totals[MAX_TOTALS] MESHCORE_PSRAM_BSS;
-    static TaskStatus_t tasks[MAX_TASKS] MESHCORE_PSRAM_BSS;
     static int64_t told;
     size_t free_internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     int64_t now = esp_timer_get_time();
-    if (free_internal >= 90U * 1024U || (told != 0 && now - told < 30000000))
+    if (free_internal >= 70U * 1024U || (told != 0 && now - told < 30000000))
         return;
     told = now;
-    size_t count = 0;
-    heap_task_info_params_t p = {0};
-    p.caps[0] = MALLOC_CAP_INTERNAL;
-    p.mask[0] = MALLOC_CAP_INTERNAL;
-    p.totals = totals;
-    p.num_totals = &count;
-    p.max_totals = MAX_TOTALS;
-    heap_caps_get_per_task_info(&p);
-    UBaseType_t alive = uxTaskGetSystemState(tasks, MAX_TASKS, NULL);
-    char line[256];
-    int used = snprintf(line, sizeof(line), "%u KB free, held by", (unsigned)(free_internal / 1024U));
-    bool shown[MAX_TOTALS] = {false};
-    for (int k = 0; k < 6; ++k) {
-        int best = -1;
-        for (size_t i = 0; i < count; ++i)
-            if (!shown[i] && totals[i].size[0] > 0 && (best < 0 || totals[i].size[0] > totals[best].size[0]))
-                best = (int)i;
-        if (best < 0)
-            break;
-        shown[best] = true;
-        const char *name = totals[best].task == NULL ? "(start-up)" : "(ended task)";
-        for (UBaseType_t t = 0; t < alive; ++t)
-            if (tasks[t].xHandle == totals[best].task)
-                name = tasks[t].pcTaskName;
-        used += snprintf(line + used, sizeof(line) - (size_t)used, "%s %s %u KB (%u blocks)", k ? "," : "", name,
-                         (unsigned)(totals[best].size[0] / 1024U), (unsigned)totals[best].count[0]);
-        if (used >= (int)sizeof(line))
-            break;
-    }
-    ESP_LOGW(TAG, "internal RAM: %s", line);
+    ESP_LOGW(TAG, "internal RAM low: %u KB free, DMA-capable %u KB (largest block %u KB)",
+             (unsigned)(free_internal / 1024U),
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) / 1024U),
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) / 1024U));
 }
-#else
-static void log_ram_holders(void) {}
-#endif
 
 /* Notices of the portable code (settings read or saved...) in the log. */
 static void notice_to_log(const char *area, const char *message)

@@ -38,8 +38,9 @@ CONFIG_LV_CONF_SKIP=n
 # and decoding) need more than ESP-IDF's 3 KiB default.
 CONFIG_PTHREAD_TASK_STACK_SIZE_DEFAULT=24576
 
-# Which task holds the internal RAM, in the log when it runs low (0.9.2).
-CONFIG_HEAP_TASK_TRACKING=y
+# No heap task tracking: in 0.9.2 it made the Tab5 restart in a loop
+# 6 s after start (configASSERT in vPortExitCriticalMultiCore, from
+# heap_caps_update_per_task_info_* during a realloc), 0.9.3 turned it off.
 
 # Wi-Fi through the ESP32-C6 (ESP-Hosted over SDIO, Tab5 pins and reset),
 # started by CORE5 once the C6 is powered (expander 0x44), not before
