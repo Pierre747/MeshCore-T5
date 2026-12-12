@@ -64,11 +64,10 @@ static void test_prefs(void)
     p.new_contact_alert = false;
     p.screensaver = false;
     p.screen_off_s = 1800;
-    p.ui_scale = 125;
     char text[1024];
     CHECK(meshcore_prefs_write(&p, text, sizeof(text)) > 0);
     meshcore_prefs_defaults(&q);
-    CHECK(meshcore_prefs_read(&q, text) == 22);
+    CHECK(meshcore_prefs_read(&q, text) == 21);
     CHECK(memcmp(&p, &q, sizeof(p)) == 0);
     CHECK(meshcore_prefs_write(&p, text, 20) == 0 && text[0] == '\0'); /* does not fit */
     /* Hostile or odd text: ignored line by line, values clamped. */
@@ -80,10 +79,10 @@ static void test_prefs(void)
     meshcore_prefs_defaults(&q);
     CHECK(meshcore_prefs_read(&q, "screen_off=99999\nscreensaver=2\n") == 0 && q.screen_off_s == 600 && q.screensaver);
     CHECK(meshcore_prefs_read(&q, "screen_off=2000\nscreensaver=0\n") == 2 && q.screen_off_s == 1800 && !q.screensaver);
-    /* Interface scale (0.9.0): 100 or 125 only. */
+    /* The interface scale of 0.9.0 is gone (0.9.1): its line, left in an
+     * older prefs.txt, is ignored. */
     meshcore_prefs_defaults(&q);
-    CHECK(q.ui_scale == 100 && meshcore_prefs_read(&q, "ui_scale=150\n") == 0 && q.ui_scale == 100);
-    CHECK(meshcore_prefs_read(&q, "ui_scale=125\n") == 1 && q.ui_scale == 125);
+    CHECK(meshcore_prefs_read(&q, "ui_scale=125\n") == 0);
     char longline[400];
     memset(longline, 'a', sizeof(longline) - 1);
     longline[sizeof(longline) - 1] = '\0';

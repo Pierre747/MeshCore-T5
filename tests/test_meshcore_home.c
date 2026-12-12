@@ -265,7 +265,7 @@ int main(void)
     unsigned int timers = timer_count();
     check_layout(1280, 720);
     check_layout(320, 480);
-    check_layout(1024, 576); /* interface scale 125 % (0.9.0) */
+    check_layout(1024, 576); /* smaller landscape screen (layout kept from 0.9.0) */
     check_network();
     check_plot();
     CHECK(timer_count() == timers);

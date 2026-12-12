@@ -1,5 +1,6 @@
 #include "meshcore_statusbar.h"
 #include "meshcore_typography.h"
+#include "meshcore_options_icons.h"
 #include <stdio.h>
 
 #define LIT 0xD9B8FFU
@@ -183,19 +184,53 @@ static void battery(lv_layer_t *layer, int32_t x2, int32_t cy, const meshcore_de
     }
 }
 
+/* The clock, centred: its text, font, spacing and left edge. */
+static int32_t clock_place(const lv_area_t *band, const meshcore_device_status_t *d, bool compact,
+                           char clock[MESHCORE_STATUSBAR_CLOCK_SIZE], int32_t *width)
+{
+    meshcore_statusbar_clock_text(d, clock);
+    *width = text_width(clock, meshcore_typography_brand(), compact ? 1 : 4);
+    return (band->x1 + band->x2 - *width) / 2;
+}
+
+unsigned int meshcore_statusbar_mode_areas(const lv_area_t *band, const meshcore_device_status_t *d, bool compact,
+                                           unsigned int modes, lv_area_t out[2])
+{
+    if (band == NULL || out == NULL)
+        return 0;
+    char clock[MESHCORE_STATUSBAR_CLOCK_SIZE];
+    int32_t width, x = clock_place(band, d, compact, clock, &width) + width;
+    int32_t size = compact ? 18 : 28, gap = compact ? 6 : 12, cy = (band->y1 + band->y2) / 2;
+    unsigned int n = 0;
+    static const unsigned int order[] = {MESHCORE_STATUSBAR_DND, MESHCORE_STATUSBAR_OFFLINE};
+    for (unsigned int i = 0; i < 2; ++i) {
+        if ((modes & order[i]) == 0)
+            continue;
+        x += n == 0 ? (compact ? 8 : 18) : gap;
+        out[n++] = (lv_area_t){x, cy - size / 2, x + size - 1, cy - size / 2 + size - 1};
+        x += size;
+    }
+    return n;
+}
+
 void meshcore_statusbar_draw(lv_layer_t *layer, const lv_area_t *band, const meshcore_device_status_t *d,
-                             bool compact)
+                             bool compact, unsigned int modes)
 {
     if (layer == NULL || band == NULL)
         return;
     int32_t cy = (band->y1 + band->y2) / 2;
     char clock[MESHCORE_STATUSBAR_CLOCK_SIZE];
-    meshcore_statusbar_clock_text(d, clock);
-    const lv_font_t *clock_font = meshcore_typography_brand();
-    int32_t spacing = compact ? 1 : 4;
-    int32_t width = text_width(clock, clock_font, spacing);
-    text(layer, clock, (band->x1 + band->x2 - width) / 2, cy, clock_font,
-         d != NULL && d->has_clock ? TEXT : SECONDARY, spacing);
+    int32_t width, spacing = compact ? 1 : 4;
+    int32_t left = clock_place(band, d, compact, clock, &width);
+    text(layer, clock, left, cy, meshcore_typography_brand(), d != NULL && d->has_clock ? TEXT : SECONDARY, spacing);
+    lv_area_t icons[2];
+    unsigned int n = meshcore_statusbar_mode_areas(band, d, compact, modes, icons);
+    bool dnd = (modes & MESHCORE_STATUSBAR_DND) != 0;
+    for (unsigned int i = 0; i < n; ++i)
+        meshcore_options_icon_draw(layer,
+                                   i == 0 && dnd ? MESHCORE_OPTIONS_ICON_BELL_OFF : MESHCORE_OPTIONS_ICON_CLOUD_OFF,
+                                   (icons[i].x1 + icons[i].x2) / 2, (icons[i].y1 + icons[i].y2) / 2,
+                                   lv_area_get_width(&icons[i]), 2, LIT);
 
     int32_t scale = compact ? 1 : 2;
     int32_t right = band->x2 - (compact ? 10 : 38);

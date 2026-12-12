@@ -767,7 +767,7 @@ int main(void)
     test_status_texts();
     test_screen(1280, 720);
     test_screen(320, 480);
-    test_screen(1024, 576); /* interface scale 125 % (0.9.0) */
+    test_screen(1024, 576); /* smaller landscape screen (layout kept from 0.9.0) */
     test_channels_and_sharing(1280, 720);
     test_channels_and_sharing(320, 480);
     CHECK(lv_mem_test() == LV_RESULT_OK);

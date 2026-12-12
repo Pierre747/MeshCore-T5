@@ -902,8 +902,8 @@ static lv_obj_t *action_button(contacts_t *s, lv_obj_t *parent, const char *labe
     if (l == NULL)
         return NULL;
     /* Compact layout: the label does not fit, the icon alone stands for the
-     * action (sonar: discover; antenna and waves: advertise). Interface
-     * scale (0.9.0): 1024 wide, narrower buttons; 852, the icons alone. */
+     * action (sonar: discover; antenna and waves: advertise). Smaller
+     * screens (0.9.0): 1024 wide, narrower buttons; under 1000, the icons alone. */
     lv_display_t *d = lv_obj_get_display(parent);
     int32_t screen_w = d != NULL ? lv_display_get_horizontal_resolution(d) : 1280;
     bool icon = s->compact || screen_w < 1000;

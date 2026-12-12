@@ -547,7 +547,7 @@ int main(void)
     test_texts();
     test_screen(1280, 720);
     test_screen(320, 480);
-    test_screen(1024, 576); /* interface scale 125 % (0.9.0) */
+    test_screen(1024, 576); /* smaller landscape screen (layout kept from 0.9.0) */
     CHECK(lv_mem_test() == LV_RESULT_OK);
     lv_deinit();
     puts("Contacts: DISCOVER, ADVERTISE, scope menu, Home shortcut, failures and lifetime passed");

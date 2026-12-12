@@ -144,11 +144,6 @@ void meshcore_device_set_backlight_hook(void (*hook)(unsigned int percent))
 
 void meshcore_device_set_time_hook(void (*hook)(bool, const char *, int, int)) { dev.time = hook; }
 
-static unsigned int ui_scale = 100U;
-
-void meshcore_device_set_ui_scale(unsigned int percent) { ui_scale = percent; }
-unsigned int meshcore_device_ui_scale(void) { return ui_scale; }
-
 static bool (*sound_hook)(meshcore_sound_t, unsigned int);
 static unsigned int sounds;
 

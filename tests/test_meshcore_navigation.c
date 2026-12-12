@@ -201,7 +201,7 @@ int main(void)
     unsigned int timers = timer_count();
     check_navigation(1280, 720);
     check_navigation(320, 480);
-    check_navigation(1024, 576); /* interface scale 125 % (0.9.0) */
+    check_navigation(1024, 576); /* smaller landscape screen (layout kept from 0.9.0) */
     check_deferred();
     CHECK(timer_count() == timers);
     lv_deinit();

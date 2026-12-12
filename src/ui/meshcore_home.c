@@ -19,7 +19,7 @@ typedef struct {
     meshcore_action_state_t discovery_shown;
     lv_obj_t *radar;               /* SITREP: contacts shown after an advert or a discovery */
     bool compact;
-    bool narrow; /* interface scale (0.9.0): the shortcut as an icon, the age without its scope */
+    bool narrow; /* smaller screens (0.9.0): the shortcut as an icon, the age without its scope */
     /* ANNONCER animation: waves from the antenna and a sweep across the
      * button for HOME_ADVERT_SHOW_MS at least, then a flash. */
     lv_timer_t *anim;
@@ -621,7 +621,7 @@ lv_obj_t *meshcore_home_create(lv_obj_t *parent)
     lv_obj_set_hidden(demo, true);
     static const char *const names[ROWS] = {"NŒUDS ENTENDUS · 1 H", "DERNIER SIGNAL", "MESSAGES NON LUS",
                                             "DERNIÈRE ANNONCE"};
-    /* Under 1200 px (interface scale, 0.9.0): short names, room for the values. */
+    /* Under 1200 px (smaller screens, 0.9.0): short names, room for the values. */
     static const char *const short_names[ROWS] = {"NŒUDS · 1 H", "SIGNAL", "NON LUS", "ANNONCE"};
     lv_display_t *shown_on = lv_obj_get_display(home);
     bool short_rows = !compact && shown_on != NULL && lv_display_get_horizontal_resolution(shown_on) < 1200;

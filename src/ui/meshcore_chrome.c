@@ -34,6 +34,7 @@ struct meshcore_chrome {
     lv_obj_t *navigation;
     const meshcore_model_t *model; /* borrowed; may be NULL */
     meshcore_device_status_t shown;
+    unsigned int modes; /* MESHCORE_STATUSBAR_DND | _OFFLINE */
 };
 static int32_t top_height(lv_obj_t *nav) { return meshcore_ui_compact(nav) ? 52 : 73; }
 static void invalidate_status(meshcore_chrome_t *c)
@@ -54,6 +55,14 @@ void meshcore_chrome_refresh(meshcore_chrome_t *c)
     c->shown = *device;
     invalidate_status(c);
 }
+void meshcore_chrome_set_modes(meshcore_chrome_t *c, unsigned int modes)
+{
+    if (c == NULL || c->modes == modes)
+        return;
+    c->modes = modes;
+    invalidate_status(c);
+}
+unsigned int meshcore_chrome_modes(const meshcore_chrome_t *c) { return c != NULL ? c->modes : 0U; }
 /* lv_area_intersect() is private in this LVGL. */
 static bool crosses(const lv_area_t *a, const lv_area_t *b)
 {
@@ -103,7 +112,7 @@ static void draw_chrome(lv_event_t *e, meshcore_chrome_t *c)
     text(l, "CORE5", a.x1 + (compact ? 42 : 78), a.y1 + (compact ? 14 : 17), w - 80,
          meshcore_typography_brand(), 0xEEE5FF, compact ? 1 : 5);
     lv_area_t band = {a.x1, a.y1, a.x2, a.y1 + top - 1};
-    meshcore_statusbar_draw(l, &band, c->model ? meshcore_model_device(c->model) : NULL, compact);
+    meshcore_statusbar_draw(l, &band, c->model ? meshcore_model_device(c->model) : NULL, compact, c->modes);
     if (!compact) /* the compact bar keeps the centre free for the clock */
         text(l, "MESHCORE • TAB5", a.x1 + 78, a.y1 + 43, 200, meshcore_typography_mono(), 0xB4A7C8, 1);
 }
@@ -121,7 +130,7 @@ static void icon(lv_event_t *e)
     /* With a visible name below, the icon sits in the upper part of the tile. */
     lv_obj_t *name = lv_obj_get_child(obj, 0);
     bool labelled = name != NULL && !lv_obj_is_hidden(name);
-    /* Short tiles (interface scale, 0.9.0): the icon higher, over a smaller name. */
+    /* Short tiles (smaller screens, 0.9.0): the icon higher, over a smaller name. */
     int32_t cx = (a.x1 + a.x2) / 2, cy = labelled ? a.y1 + (lv_area_get_height(&a) < 70 ? 18 : 27) : (a.y1 + a.y2) / 2;
     int32_t mid = (a.y1 + a.y2) / 2;
     uint32_t color = lv_obj_has_state(obj, LV_STATE_CHECKED) ? 0xD9B8FF : 0x8F82A9;

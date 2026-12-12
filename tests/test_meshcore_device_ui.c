@@ -505,14 +505,6 @@ static void test_display(bool compact)
     CHECK(!p->screensaver && !shown(d.off_more));
     flip(d.saver);
     CHECK(p->screensaver && shown(d.off_more));
-    /* Interface agrandie (0.9.0): stored for the next start, said so. */
-    CHECK(meshcore_device_settings_snapshot(holder, &d) && shown(d.scale) && !lv_obj_has_state(d.scale, LV_STATE_CHECKED));
-    CHECK(strstr(d.scale_note, "au redémarrage") != NULL);
-    flip(d.scale);
-    CHECK(p->ui_scale == 125 && meshcore_device_settings_snapshot(holder, &d) &&
-          strcmp(d.scale_note, "Redémarre la Tab5 pour appliquer ce réglage.") == 0);
-    flip(d.scale);
-    CHECK(p->ui_scale == 100);
 
     /* Saved on the card, read back. */
     char path[256];
@@ -1084,7 +1076,7 @@ int main(void)
     meshcore_update_settings_set_transport(&releases); /* Options > Mise à jour: RECHERCHER */
     test_screen(1280, 720);
     test_screen(320, 480);
-    test_screen(1024, 576); /* interface scale 125 % (0.9.0) */
+    test_screen(1024, 576); /* smaller landscape screen (layout kept from 0.9.0) */
     test_keyboard_redraw();
     test_keyboard_ascii();
     meshcore_update_settings_shutdown();

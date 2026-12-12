@@ -2,6 +2,8 @@
 #include "ui_test_helpers.h"
 #include "ui/meshcore_navigation.h"
 #include "ui/meshcore_statusbar.h"
+#include "ui/meshcore_device.h"
+#include "ui/meshcore_map.h"
 #include "ui/meshcore_sim_driver.h"
 #include "ui/meshcore_workspace.h"
 #include "app/meshcore_sim.h"
@@ -130,6 +132,29 @@ static void test_binding(int32_t width, int32_t height)
     n.key[0] = 1;
     CHECK(meshcore_model_heard_node(&model, &n));
     CHECK(in_band == 0);
+    /* Ne pas déranger and Hors ligne (0.9.1): within a second, their icons
+     * beside the clock, the top band redrawn. */
+    meshcore_prefs_t p = *meshcore_device_prefs();
+    CHECK(!p.dnd && meshcore_navigation_status_modes(nav) == 0);
+    p.dnd = true;
+    meshcore_device_set_prefs(&p);
+    invalidations = in_band = 0;
+    now += MESHCORE_NAVIGATION_MESH_MS + 1;
+    lv_timer_handler();
+    CHECK(in_band > 0 && meshcore_navigation_status_modes(nav) == MESHCORE_STATUSBAR_DND);
+    meshcore_map_config_t m = *meshcore_map_config();
+    m.offline_only = true;
+    meshcore_map_set_config(&m);
+    now += MESHCORE_NAVIGATION_MESH_MS + 1;
+    lv_timer_handler();
+    CHECK(meshcore_navigation_status_modes(nav) == (MESHCORE_STATUSBAR_DND | MESHCORE_STATUSBAR_OFFLINE));
+    p.dnd = false;
+    meshcore_device_set_prefs(&p);
+    m.offline_only = false;
+    meshcore_map_set_config(&m);
+    now += MESHCORE_NAVIGATION_MESH_MS + 1;
+    lv_timer_handler();
+    CHECK(meshcore_navigation_status_modes(nav) == 0 && meshcore_navigation_status_modes(NULL) == 0);
     /* Module link: the page indicator changes, never the top band. */
     lv_obj_t *home = meshcore_navigation_get_home(nav);
     CHECK(find_text(home, "AUCUN MODULE") != NULL);
@@ -251,7 +276,7 @@ static void test_draw_copies_text(void)
         lv_layer_t layer;
         lv_canvas_init_layer(canvas, &layer);
         lv_area_t a = {0, 0, compact ? 319 : 1279, 72};
-        meshcore_statusbar_draw(&layer, &a, &d, compact != 0);
+        meshcore_statusbar_draw(&layer, &a, &d, compact != 0, 0);
         unsigned int labels = 0;
         for (lv_draw_task_t *t = layer.draw_task_head; t != NULL; t = t->next) {
             if (t->type != LV_DRAW_DSC_TYPE_LABEL)
@@ -267,6 +292,55 @@ static void test_draw_copies_text(void)
     lv_display_delete(display);
 }
 
+/* Mode icons (0.9.1): right of the clock, apart, clear of the Wi-Fi fan
+ * and the battery; drawn only when asked. */
+static unsigned int tasks(lv_layer_t *layer)
+{
+    unsigned int n = 0;
+    for (lv_draw_task_t *t = layer->draw_task_head; t != NULL; t = t->next)
+        ++n;
+    return n;
+}
+static void test_modes(void)
+{
+    lv_display_t *display = lv_display_create(1280, 720);
+    CHECK(display != NULL);
+    lv_display_delete_refr_timer(display);
+    static uint8_t pixels[LV_CANVAS_BUF_SIZE(1280, 80, 16, LV_DRAW_BUF_STRIDE_ALIGN)];
+    lv_obj_t *canvas = lv_canvas_create(lv_display_get_screen_active(display));
+    CHECK(canvas != NULL);
+    lv_canvas_set_buffer(canvas, pixels, 1280, 80, LV_COLOR_FORMAT_RGB565);
+    meshcore_device_status_t d = device(23, 59);
+    for (int compact = 0; compact < 2; ++compact) {
+        lv_area_t a = {0, 0, compact ? 319 : 1279, compact ? 51 : 72}, icons[2];
+        int32_t centre = (a.x1 + a.x2) / 2, wifi_left = compact ? 255 : 1050;
+        CHECK(meshcore_statusbar_mode_areas(&a, &d, compact != 0, 0, icons) == 0);
+        CHECK(meshcore_statusbar_mode_areas(&a, &d, compact != 0, MESHCORE_STATUSBAR_OFFLINE, icons) == 1);
+        CHECK(icons[0].x1 > centre && icons[0].x2 < wifi_left);
+        CHECK(meshcore_statusbar_mode_areas(&a, &d, compact != 0, MESHCORE_STATUSBAR_DND | MESHCORE_STATUSBAR_OFFLINE,
+                                            icons) == 2);
+        CHECK(icons[0].x1 > centre && icons[0].x2 < icons[1].x1 && icons[1].x2 < wifi_left);
+        CHECK(icons[0].y1 >= a.y1 && icons[0].y2 <= a.y2);
+        CHECK(lv_area_get_width(&icons[0]) == (compact ? 18 : 28));
+        /* Twelve-hour clock, the widest text: still clear. */
+        meshcore_statusbar_set_24h(false);
+        CHECK(meshcore_statusbar_mode_areas(&a, &d, compact != 0, 3U, icons) == 2 && icons[1].x2 < wifi_left);
+        meshcore_statusbar_set_24h(true);
+        lv_layer_t plain, marked;
+        lv_canvas_init_layer(canvas, &plain);
+        meshcore_statusbar_draw(&plain, &a, &d, compact != 0, 0);
+        unsigned int without = tasks(&plain);
+        lv_canvas_finish_layer(canvas, &plain);
+        lv_canvas_init_layer(canvas, &marked);
+        meshcore_statusbar_draw(&marked, &a, &d, compact != 0, MESHCORE_STATUSBAR_DND | MESHCORE_STATUSBAR_OFFLINE);
+        CHECK(tasks(&marked) > without + 4);
+        lv_canvas_finish_layer(canvas, &marked);
+    }
+    CHECK(meshcore_statusbar_mode_areas(NULL, &d, false, 3U, NULL) == 0);
+    lv_obj_delete(canvas);
+    lv_display_delete(display);
+}
+
 int main(void)
 {
     lv_init();
@@ -276,6 +350,7 @@ int main(void)
     test_binding(320, 480);
     test_driver();
     test_draw_copies_text();
+    test_modes();
     CHECK(lv_mem_test() == LV_RESULT_OK);
     lv_deinit();
     puts("Status bar: text, binding, targeted redraws, lifetime and simulation driver passed");

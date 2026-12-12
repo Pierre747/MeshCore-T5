@@ -27,7 +27,5 @@ typedef struct {
 void tab5_display_stats(tab5_display_stats_t *out);
 
 /* After lv_init(). NULL on failure (no memory). */
-/* scale: interface scale in percent, 100 or 125 (0.9.0; anything else, or
- * no frame buffer to enlarge into: 100). */
-lv_display_t *tab5_display_start(esp_lcd_panel_handle_t panel, esp_lcd_touch_handle_t touch, unsigned int scale);
+lv_display_t *tab5_display_start(esp_lcd_panel_handle_t panel, esp_lcd_touch_handle_t touch);
 #endif

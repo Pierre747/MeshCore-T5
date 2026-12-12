@@ -40,7 +40,7 @@ typedef struct {
     lv_obj_t *scrim, *panel, *field, *status, *save, *cancel, *keyboard;
     meshcore_model_t *model; /* borrowed */
     bool compact, waiting, failed, renamed;
-    bool narrow; /* interface scale 150 % (0.9.0): landscape under 1000 px, short tile names */
+    bool narrow; /* smaller screens (0.9.0): landscape under 1000 px, short tile names */
     meshcore_mesh_options_t mesh_options; /* stage 2 sections (0.8.0) */
 } settings_t;
 

@@ -276,6 +276,20 @@ est alimenté dès le début de `app_main`, comme dans le firmware d’usine.
   recalcule le flou à chaque image, et les grands panneaux en avaient de 30
   à 40 px.
 
+## Depuis la 0.9.1
+
+- **Interface agrandie retirée** : le 125 % de la 0.9.0 agrandissait une
+  image déjà dessinée (4 pixels devenaient 5) ; sur la Tab5, traits
+  crénelés et polices moins nettes. Le réglage et l'agrandissement par le
+  PPA sont retirés ; une ligne `ui_scale` restée dans `prefs.txt` est
+  ignorée. Les ajustements de mise en page pour les écrans plus petits
+  restent, avec leurs tests en 1024 × 576. Un agrandissement net demanderait
+  de dessiner l'interface directement plus grande : reporté.
+- **Témoins dans la barre d'état** : une cloche barrée à droite de l'heure
+  quand Ne pas déranger est actif, un nuage barré quand Hors ligne l'est.
+  Vérifiés chaque seconde ; la barre n'est redessinée que s'ils changent. En
+  1280 × 720 et en 320 × 480.
+
 ## Depuis la 0.9.0
 
 - **Son des notifications** : un carillon à deux notes pour un message, trois
@@ -298,7 +312,7 @@ est alimenté dès le début de `app_main`, comme dans le firmware d’usine.
   d'entre eux (500 m à 500 km) ; les plus lointains et ceux sans position au
   bord, leur étiquette le dit. Sans position de la Tab5, tous au bord avec une
   note.
-- **Interface agrandie (125 %)** : Options › Écran › Affichage. LVGL dessine
+- **Interface agrandie (125 %)**, retirée en 0.9.1 : Options › Écran › Affichage. LVGL dessine
   en 1024 × 576 et le PPA agrandit chaque zone pendant la rotation (zones
   alignées sur 4 pixels, pas de raccord) ; repli processeur sans le PPA ;
   toucher ramené à l'échelle. Appliqué au redémarrage. Les écrans ont été

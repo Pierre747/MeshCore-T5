@@ -10,6 +10,7 @@
 #include "meshcore_motion.h"
 #include "app/meshcore_mesh_auto.h"
 #include "meshcore_settings.h"
+#include "meshcore_statusbar.h"
 #include "meshcore_typography.h"
 #include "meshcore_overlay.h"
 #include "meshcore_ui_common.h"
@@ -256,9 +257,19 @@ static void page_deleted(lv_event_t *e)
 /* Automatic MeshCore actions: the position in adverts (Options > Profil),
  * from the GPS fix or the fixed position (a point touched on the map is
  * not "where I am"), and the automatic advert. */
+/* Ne pas déranger and Hors ligne, as icons beside the clock (0.9.1). */
+static void sync_modes(navigation_t *s)
+{
+    const meshcore_prefs_t *p = meshcore_device_prefs();
+    meshcore_chrome_set_modes(s->chrome, (p->dnd ? MESHCORE_STATUSBAR_DND : 0U) |
+                                             (meshcore_map_config()->offline_only ? MESHCORE_STATUSBAR_OFFLINE : 0U));
+}
+
 static void mesh_tick(lv_timer_t *t)
 {
     navigation_t *s = lv_obj_get_user_data(lv_timer_get_user_data(t));
+    if (s != NULL)
+        sync_modes(s);
     if (s == NULL || s->model == NULL)
         return;
     const meshcore_prefs_t *p = meshcore_device_prefs();
@@ -409,8 +420,8 @@ lv_obj_t *meshcore_navigation_create(lv_obj_t *parent)
     }
     surface(nav);
     bool compact = meshcore_ui_compact(nav);
-    /* Interface scale 150 % (0.9.0): landscape, but 480 lines; the five
-     * tiles of the bar are shorter to fit them. */
+    /* Landscape but short (under 640 lines): the five tiles of the bar
+     * are shorter to fit them. */
     lv_display_t *shown_on = lv_obj_get_display(nav);
     bool short_bar = !compact && shown_on != NULL && lv_display_get_vertical_resolution(shown_on) < 640;
     lv_obj_set_size(nav, lv_pct(100), lv_pct(100));
@@ -422,6 +433,7 @@ lv_obj_t *meshcore_navigation_create(lv_obj_t *parent)
     if (!meshcore_motion_attach(nav))
         goto fail;
     s->chrome = meshcore_chrome_attach(nav);
+    sync_modes(s);
     if (!s->chrome)
         goto fail;
     lv_obj_t *bar = lv_tabview_get_tab_bar(nav), *content = lv_tabview_get_content(nav);
@@ -546,4 +558,10 @@ fail:
     LV_LOG_ERROR("Cannot assemble Vector navigation");
     lv_obj_delete(nav);
     return NULL;
+}
+
+unsigned int meshcore_navigation_status_modes(lv_obj_t *navigation)
+{
+    navigation_t *s = navigation != NULL ? lv_obj_get_user_data(navigation) : NULL;
+    return s != NULL ? meshcore_chrome_modes(s->chrome) : 0U;
 }

@@ -1536,7 +1536,7 @@ lv_obj_t *meshcore_map_create(lv_obj_t *workspace)
         lv_obj_set_width(s->note, lv_pct(90));
         lv_obj_align(s->note, LV_ALIGN_BOTTOM_LEFT, 14, -22);
     } else {
-        /* Under 1200 px (interface scale, 0.9.0) the status line is as wide
+        /* Under 1200 px (smaller screens, 0.9.0) the status line is as wide
          * as the map: the note goes over it, on the right. */
         lv_display_t *d = lv_obj_get_display(s->map);
         bool narrow = d != NULL && lv_display_get_horizontal_resolution(d) < 1200;

@@ -45,8 +45,8 @@ typedef struct {
     /* display */
     lv_obj_t *theme[2], *sound, *volume, *touch_sound, *sound_test, *layout[3], *language[2], *clock_24h, *zone_less, *zone_more,
         *time_auto, *hour_less, *hour_more, *minute_less, *minute_more, *set_time, *backlight, *sleep_less, *sleep_more,
-        *lock_less, *lock_more, *saver, *off_less, *off_more, *scale;
-    char zone[64], time[16], backlight_text[16], sleep[24], lock[24], off[24], scale_note[160];
+        *lock_less, *lock_more, *saver, *off_less, *off_more;
+    char zone[64], time[16], backlight_text[16], sleep[24], lock[24], off[24];
     /* Bluetooth */
     lv_obj_t *bt, *bt_scan, *bt_found[8], *bt_pair[8], *bt_paired[4], *bt_forget[4];
     unsigned int bt_found_rows, bt_paired_rows;

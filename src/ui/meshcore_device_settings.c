@@ -40,7 +40,7 @@ typedef struct {
     /* display */
     lv_obj_t *theme[2], *sound, *volume, *volume_text, *touch_sound, *sound_test, *layout[3], *language[2], *language_note,
         *clock_24h, *zone_less, *zone_more, *zone, *time_auto, *time_row, *hour_less, *hour_more, *minute_less,
-        *minute_more, *time, *set_time, *backlight, *backlight_text, *scale, *scale_note, *sleep_less, *sleep_more, *sleep, *lock_less,
+        *minute_more, *time, *set_time, *backlight, *backlight_text, *sleep_less, *sleep_more, *sleep, *lock_less,
         *lock_more, *lock, *saver, *off_row, *off_less, *off_more, *off;
     int hour, minute; /* time being set by hand */
     /* Bluetooth */
@@ -159,12 +159,6 @@ static void refresh_display(holder_t *h)
     lv_slider_set_value(h->backlight, (int32_t)p->backlight, LV_ANIM_OFF);
     snprintf(t, sizeof(t), "%u %%", p->backlight);
     meshcore_form_set(h->backlight_text, t);
-    lv_obj_set_state(h->scale, LV_STATE_CHECKED, p->ui_scale == 125);
-    meshcore_form_set(h->scale_note,
-                      meshcore_device_ui_scale() == p->ui_scale
-                          ? "Boutons, textes et carte un quart plus grands, au prix d’un peu de netteté. Tab5 "
-                            "seulement ; s’applique au redémarrage."
-                          : "Redémarre la Tab5 pour appliquer ce réglage.");
     meshcore_prefs_duration_text(p->sleep_s, t, sizeof(t));
     meshcore_form_set(h->sleep, t);
     meshcore_prefs_duration_text(p->lock_s, t, sizeof(t));
@@ -238,8 +232,6 @@ static void display_changed(lv_event_t *e)
         p.time_auto = on;
     else if (t == h->saver)
         p.screensaver = on;
-    else if (t == h->scale)
-        p.ui_scale = on ? 125U : 100U;
     else if (t == h->volume)
         p.volume = (unsigned int)lv_slider_get_value(t);
     else if (t == h->backlight)
@@ -314,9 +306,7 @@ lv_obj_t *meshcore_display_settings_create(lv_obj_t *column, bool compact)
     if ((sec = meshcore_form_section(h->holder, "Affichage", c)) == NULL || (row = meshcore_form_row(sec, c)) == NULL ||
         meshcore_form_text(row, "Rétroéclairage", true, 0xE6DCF7, false, c) == NULL ||
         (h->backlight = meshcore_form_slider(row, 10, 100, c, display_changed, h)) == NULL ||
-        (h->backlight_text = meshcore_form_text(row, "", true, 0xF0E8FF, false, c)) == NULL ||
-        (h->scale = meshcore_form_switch(sec, "Interface agrandie (125 %)", c, display_changed, h)) == NULL ||
-        (h->scale_note = meshcore_form_text(sec, "", true, 0x81758E, true, c)) == NULL)
+        (h->backlight_text = meshcore_form_text(row, "", true, 0xF0E8FF, false, c)) == NULL)
         return fail(h, "Affichage");
     /* Veille et verrouillage */
     if ((sec = meshcore_form_section(h->holder, "Veille et verrouillage", c)) == NULL ||
@@ -1012,8 +1002,6 @@ bool meshcore_device_settings_snapshot(lv_obj_t *holder, meshcore_device_setting
         out->lock_less = h->lock_less;
         out->lock_more = h->lock_more;
         out->saver = h->saver;
-        out->scale = h->scale;
-        snprintf(out->scale_note, sizeof(out->scale_note), "%s", lv_label_get_text(h->scale_note));
         out->off_less = h->off_less;
         out->off_more = h->off_more;
         snprintf(out->off, sizeof(out->off), "%s", lv_label_get_text(h->off));
