@@ -22,6 +22,7 @@
 #include "lvgl/lvgl.h"
 #include "app/meshcore_bt.h"
 #include "app/meshcore_prefs.h"
+#include "app/meshcore_sound.h"
 #include "meshcore_screensaver.h"
 
 /* Microsd root (copied, NULL none): prefs read from core5/config/prefs.txt
@@ -41,6 +42,18 @@ void meshcore_device_detach(void);
  * POSIX string) or set by hand (hour, minute). */
 void meshcore_device_set_backlight_hook(void (*hook)(unsigned int percent));
 void meshcore_device_set_time_hook(void (*hook)(bool automatic, const char *posix_zone, int hour, int minute));
+/* Interface scale the display was made with (0.9.0; 100 unless the
+ * platform says otherwise, the Tab5 at its start). */
+void meshcore_device_set_ui_scale(unsigned int percent);
+unsigned int meshcore_device_ui_scale(void);
+/* Speaker (0.9.0): plays a sound at a volume 0..100; NULL (simulator): mute. */
+void meshcore_device_set_sound_hook(bool (*hook)(meshcore_sound_t sound, unsigned int volume));
+/* A notification sound, when Sons is on, the volume above 0 and Ne pas
+ * déranger off; true when it was handed to the speaker. The test of
+ * Options (ESSAYER) passes force: heard even in Ne pas déranger. */
+bool meshcore_device_play(meshcore_sound_t sound, bool force);
+/* Sounds asked of the speaker since the start (tests). */
+unsigned int meshcore_device_sounds(void);
 /* Secrets on the microSD (Tab5: map API keys and Wi-Fi passwords, sealed
  * for this Tab5): what the card holds, and reading it again (Options >
  * Outils > Données de la microSD). Without hooks (simulator): nothing. */

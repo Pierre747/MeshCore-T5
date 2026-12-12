@@ -22,6 +22,9 @@ typedef void (*meshcore_keyboard_cb_t)(lv_obj_t *keyboard, meshcore_keyboard_act
  * child: over the pages and sheets, under the top layer's confirmations. Compact: full width of
  * parent, inside it. Hidden at start; NULL on failure. */
 #define MESHCORE_KEYBOARD_DOCKED_HEIGHT 320
+/* Docked height on a screen of that many lines (0.9.0, interface scale):
+ * 44 %, MESHCORE_KEYBOARD_DOCKED_HEIGHT at most (720 lines). */
+int32_t meshcore_keyboard_docked_height(int32_t screen_height);
 lv_obj_t *meshcore_keyboard_create(lv_obj_t *parent, bool compact, meshcore_keyboard_cb_t callback, void *user_data);
 /* Shows or hides the keyboard (and its room in the owner's layout). */
 void meshcore_keyboard_show(lv_obj_t *keyboard, bool shown);

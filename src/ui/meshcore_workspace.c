@@ -221,6 +221,8 @@ static void layout(workspace_t *s)
                                baseline(lv_obj_get_style_text_font(unit, 0)));
         lv_obj_set_pos(lab, 16, (card_h - lv_font_get_line_height(lv_obj_get_style_text_font(lab, 0))) / 2);
         lv_obj_set_width(lab, LV_MAX(8, vx - 16 - 12));
+        /* Narrow cards (interface scale, 0.9.0): no name rather than one under the value. */
+        lv_obj_set_hidden(lab, vx - 16 - 12 < 2 * lv_font_get_line_height(lv_obj_get_style_text_font(lab, 0)));
     }
     int32_t body_y = s->headless ? (s->compact ? 6 : 14) : s->cardless ? cards_y : cards_y + card_h + 12;
     if (s->backdrop) /* the whole page, down to the screen's bottom edge */

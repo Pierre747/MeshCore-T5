@@ -1221,8 +1221,16 @@ static void test_map_touch(void)
     CHECK(strcmp(snap.card_coordinates, expected) == 0 && strstr(expected, " N, ") != NULL);
     click(snap.card_copy);
     CHECK(meshcore_clipboard_get(copied, sizeof(copied)) > 0 && strcmp(copied, expected) == 0);
-    /* A touch beside the card closes it, and does nothing else. */
+    /* A touch beside the card closes it, and does nothing else. On a short
+     * screen (interface scale 150 %, 0.9.0) the card may cover q: then a
+     * corner of the map. */
     CHECK(meshcore_map_snapshot(map, &before));
+    if (hit(q) != map) {
+        lv_point_t corners[] = {{a.x1 + 40, a.y1 + 40}, {a.x2 - 40, a.y1 + 40}, {a.x1 + 40, a.y2 - 40}, {a.x2 - 40, a.y2 - 40}};
+        for (size_t i = 0; i < sizeof(corners) / sizeof(corners[0]) && hit(q) != map; ++i)
+            q = corners[i];
+    }
+    CHECK(hit(q) == map);
     hold(q, 30);
     pump(50);
     CHECK(meshcore_map_snapshot(map, &snap) && !snap.card_open && !snap.tap_pending && snap.zoom == before.zoom);

@@ -22,6 +22,16 @@ static void run(uint32_t elapsed)
 
 static meshcore_model_t model;
 
+static meshcore_sound_t last_sound = MESHCORE_SOUND_COUNT;
+static unsigned int last_volume;
+
+static bool record_sound(meshcore_sound_t sound, unsigned int volume)
+{
+    last_sound = sound;
+    last_volume = volume;
+    return true;
+}
+
 int main(void)
 {
     lv_init();
@@ -46,9 +56,13 @@ int main(void)
     CHECK(meshcore_notify_snapshot(notify, &n) && !n.visible); /* nothing for history */
 
     /* One message in a channel, seen from Options. */
+    meshcore_device_set_sound_hook(record_sound);
+    unsigned int sounds = meshcore_device_sounds();
     CHECK(meshcore_navigation_select(nav, MESHCORE_TAB_SETTINGS));
     CHECK(meshcore_model_receive_message(&model, pub, "Bob", "Salut la compagnie", 2, 20));
     CHECK(meshcore_notify_snapshot(notify, &n) && n.visible && n.count == 1 && n.conversation == pub);
+    /* 0.9.0: its chime, at the volume of the prefs (60 by default). */
+    CHECK(meshcore_device_sounds() == sounds + 1 && last_sound == MESHCORE_SOUND_MESSAGE && last_volume == 60);
     CHECK(strcmp(n.title, "Nouveau message • Public") == 0 && strcmp(n.text, "Bob : Salut la compagnie") == 0);
     /* A second one there adds up; then one from Ana mixes places. */
     CHECK(meshcore_model_receive_message(&model, pub, "Eve", "Re", 2, 30));
@@ -63,8 +77,11 @@ int main(void)
     meshcore_prefs_t prefs = *meshcore_device_prefs();
     prefs.dnd = true;
     meshcore_device_set_prefs(&prefs);
+    sounds = meshcore_device_sounds();
     CHECK(meshcore_model_receive_message(&model, ana, NULL, "Silence ?", 0, 45));
     CHECK(meshcore_notify_snapshot(notify, &n) && !n.visible && n.count == 0);
+    CHECK(meshcore_device_sounds() == sounds); /* and no chime */
+    CHECK(!meshcore_device_play(MESHCORE_SOUND_MESSAGE, false) && meshcore_device_play(MESHCORE_SOUND_MESSAGE, true));
     prefs.dnd = false;
     meshcore_device_set_prefs(&prefs);
 
@@ -105,7 +122,7 @@ int main(void)
     meshcore_node_t relay = {.key = {0xC0, 1, 2, 3, 4, 5}, .name = "Relais Escassefort",
                              .type = MESHCORE_NODE_REPEATER, .last_heard_ms = 120};
     CHECK(meshcore_model_heard_node(&model, &relay) && meshcore_model_new_contact(&model, relay.key, 120));
-    CHECK(meshcore_notify_snapshot(notify, &n) && n.visible && n.contact);
+    CHECK(meshcore_notify_snapshot(notify, &n) && n.visible && n.contact && last_sound == MESHCORE_SOUND_CONTACT);
     CHECK(strcmp(n.title, "Nouveau contact • Relais Escassefort") == 0 &&
           strcmp(n.text, "Répéteur entendu pour la première fois") == 0);
     /* A message replaces it; a new contact never covers a message. */
@@ -130,6 +147,15 @@ int main(void)
     CHECK(meshcore_model_heard_node(&model, &eve) && meshcore_model_new_contact(&model, eve.key, 160));
     CHECK(meshcore_notify_snapshot(notify, &n) && !n.visible);
     prefs.dnd = false;
+    /* Sons off, or volume 0: silent banners. */
+    prefs.sound = false;
+    meshcore_device_set_prefs(&prefs);
+    CHECK(!meshcore_device_play(MESHCORE_SOUND_MESSAGE, false));
+    prefs.sound = true;
+    prefs.volume = 0;
+    meshcore_device_set_prefs(&prefs);
+    CHECK(!meshcore_device_play(MESHCORE_SOUND_MESSAGE, true));
+    prefs.volume = 60;
     meshcore_device_set_prefs(&prefs);
     /* Tap: Contacts, on that node (a repeater: its sheet; a companion
      * would open its conversation, as a tap on its row). */

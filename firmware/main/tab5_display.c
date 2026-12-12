@@ -80,6 +80,11 @@ typedef struct {
     int64_t lost_at;         /* when the last transfer was lost */
     unsigned int retries;    /* PPA tried again after a loss (at most PPA_RETRIES) */
     lv_area_t last;          /* panel area of the pending transfer, for the log */
+    /* Interface scale (0.9.0): LVGL draws 100/scale of the panel (1024 x
+     * 576 at 125 %) and the PPA enlarges each area as it turns it. Areas
+     * are kept on a grid of align pixels so their enlarged edges fall on
+     * whole panel pixels (4 at 125 %: 4 -> 5): no seam between them. */
+    unsigned int scale, align;
 } glue_t;
 
 static glue_t glue;
@@ -129,12 +134,12 @@ static bool ppa_turn(const uint8_t *pixels, int32_t w, int32_t h, uint32_t strid
                 .buffer_size = glue.fb_size,
                 .pic_w = TAB5_PANEL_WIDTH,
                 .pic_h = TAB5_PANEL_HEIGHT,
-                .block_offset_x = (uint32_t)a->x1,
-                .block_offset_y = (uint32_t)a->y1,
+                .block_offset_x = (uint32_t)a->x1 * glue.scale / 100U,
+                .block_offset_y = (uint32_t)a->y1 * glue.scale / 100U,
                 .srm_cm = PPA_SRM_COLOR_MODE_RGB565},
         .rotation_angle = PPA_SRM_ROTATION_ANGLE_90,
-        .scale_x = 1.0f,
-        .scale_y = 1.0f,
+        .scale_x = (float)glue.scale / 100.0f, /* 1.25: a multiple of the PPA's 1/16 */
+        .scale_y = (float)glue.scale / 100.0f,
         /* Asynchronous: LVGL draws the next band into its other buffer while
          * the PPA turns this one; ppa_done() tells LVGL the area is out. The
          * PPA writes the input's cache back before it starts. */
@@ -194,11 +199,47 @@ static void cpu_turn(const uint8_t *pixels, int32_t w, int32_t h, uint32_t strid
                      lv_color_format_t cf)
 {
     const uint32_t fb_stride = TAB5_PANEL_WIDTH * 2;
-    uint8_t *dest = (uint8_t *)glue.fb + (size_t)a->y1 * fb_stride + (size_t)a->x1 * 2;
-    lv_draw_rotate(pixels, dest, w, h, (int32_t)stride, (int32_t)fb_stride, ROTATION, cf);
-    uint8_t *first = (uint8_t *)glue.fb + (size_t)a->y1 * fb_stride;
-    size_t len = (size_t)lv_area_get_height(a) * fb_stride;
-    esp_cache_msync(first, len, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+    if (glue.scale == 100U) {
+        uint8_t *dest = (uint8_t *)glue.fb + (size_t)a->y1 * fb_stride + (size_t)a->x1 * 2;
+        lv_draw_rotate(pixels, dest, w, h, (int32_t)stride, (int32_t)fb_stride, ROTATION, cf);
+        uint8_t *first = (uint8_t *)glue.fb + (size_t)a->y1 * fb_stride;
+        size_t len = (size_t)lv_area_get_height(a) * fb_stride;
+        esp_cache_msync(first, len, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+        return;
+    }
+    /* Enlarged: turned into the spare buffer, then each panel pixel takes
+     * its nearest source pixel (slow, only while the PPA stands aside). */
+    if (glue.turned == NULL)
+        glue.turned = heap_caps_aligned_calloc(BUFFER_ALIGN, 1, glue.buffer_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
+    if (glue.turned == NULL)
+        return;
+    int32_t tw = lv_area_get_width(a), th = lv_area_get_height(a); /* turned: h x w */
+    uint32_t t_stride = lv_draw_buf_width_to_stride((uint32_t)tw, cf);
+    lv_draw_rotate(pixels, glue.turned, w, h, (int32_t)stride, (int32_t)t_stride, ROTATION, cf);
+    int32_t x0 = a->x1 * (int32_t)glue.scale / 100, x1 = (a->x2 + 1) * (int32_t)glue.scale / 100;
+    int32_t y0 = a->y1 * (int32_t)glue.scale / 100, y1 = (a->y2 + 1) * (int32_t)glue.scale / 100;
+    for (int32_t y = y0; y < y1 && y < TAB5_PANEL_HEIGHT; ++y) {
+        int32_t sy = LV_CLAMP(0, y * 100 / (int32_t)glue.scale - a->y1, th - 1);
+        const uint16_t *src = (const uint16_t *)(glue.turned + (size_t)sy * t_stride);
+        uint16_t *dst = (uint16_t *)((uint8_t *)glue.fb + (size_t)y * fb_stride);
+        for (int32_t x = x0; x < x1 && x < TAB5_PANEL_WIDTH; ++x)
+            dst[x] = src[LV_CLAMP(0, x * 100 / (int32_t)glue.scale - a->x1, tw - 1)];
+    }
+    uint8_t *first = (uint8_t *)glue.fb + (size_t)y0 * fb_stride;
+    esp_cache_msync(first, (size_t)(y1 - y0) * fb_stride, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+}
+
+/* LVGL areas on the alignment grid (see glue_t.align). */
+static void round_area(lv_event_t *e)
+{
+    lv_area_t *a = lv_event_get_param(e);
+    if (a == NULL || glue.align <= 1U)
+        return;
+    int32_t k = (int32_t)glue.align;
+    a->x1 -= a->x1 % k;
+    a->y1 -= a->y1 % k;
+    a->x2 += k - 1 - a->x2 % k;
+    a->y2 += k - 1 - a->y2 % k;
 }
 
 static void redraw_all(void *user)
@@ -283,6 +324,12 @@ static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
     }
     if (glue.ppa != NULL && ppa_turn(pixels, w, h, w_stride, &a))
         return; /* ppa_done() calls lv_display_flush_ready() */
+    if (glue.scale != 100U) { /* enlarged without the PPA: the CPU, straight into the frame buffer */
+        cpu_turn(pixels, w, h, w_stride, &a, cf);
+        stats.flush_us += (uint32_t)(esp_timer_get_time() - t0);
+        lv_display_flush_ready(display);
+        return;
+    }
     if (glue.turned == NULL) /* CPU fallback: its buffer, on first need */
         glue.turned = heap_caps_aligned_calloc(BUFFER_ALIGN, 1, glue.buffer_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
     if (glue.turned == NULL) { /* no memory: drop the area rather than stall */
@@ -474,8 +521,9 @@ static void touch_read(lv_indev_t *indev, lv_indev_data_t *data)
     portENTER_CRITICAL(&touch_lock);
     bool more = meshcore_touch_queue_next(&touch_queue, &event);
     portEXIT_CRITICAL(&touch_lock);
-    data->point.x = event.x;
-    data->point.y = event.y;
+    /* Panel pixels to the (smaller) drawn screen when enlarged. */
+    data->point.x = (int32_t)event.x * 100 / (int32_t)glue.scale;
+    data->point.y = (int32_t)event.y * 100 / (int32_t)glue.scale;
     data->state = event.pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
     data->continue_reading = more;
 }
@@ -503,8 +551,18 @@ static bool buffers(size_t size, bool internal, void **a, void **b)
     return false;
 }
 
-lv_display_t *tab5_display_start(esp_lcd_panel_handle_t panel, esp_lcd_touch_handle_t touch)
+lv_display_t *tab5_display_start(esp_lcd_panel_handle_t panel, esp_lcd_touch_handle_t touch, unsigned int scale)
 {
+    /* Enlarged only through the frame buffer (the PPA, or the CPU after a
+     * lost transfer): without it, 100 %. */
+    void *fb_probe = NULL;
+    if (scale != 125U || esp_lcd_dpi_panel_get_frame_buffer(panel, 1, &fb_probe) != ESP_OK || fb_probe == NULL) {
+        if (scale != 100U)
+            ESP_LOGW(TAG, "interface scale %u %%: not possible here, 100 %%", scale);
+        scale = 100U;
+    }
+    glue.scale = scale;
+    glue.align = scale == 125U ? 4U : 1U;
     /* RGB565; the landscape lines are the panel's height. */
     static const int heights[] = {BAND_LINES, BAND_LINES_SHORT};
     int lines = 0;
@@ -536,7 +594,8 @@ lv_display_t *tab5_display_start(esp_lcd_panel_handle_t panel, esp_lcd_touch_han
         heap_caps_free(b);
         return NULL;
     }
-    lv_display_t *display = lv_display_create(TAB5_PANEL_WIDTH, TAB5_PANEL_HEIGHT);
+    lv_display_t *display = lv_display_create(TAB5_PANEL_WIDTH * 100 / (int32_t)scale,
+                                              TAB5_PANEL_HEIGHT * 100 / (int32_t)scale);
     if (display == NULL) {
         ESP_LOGE(TAG, "no memory for the display");
         heap_caps_free(a);
@@ -549,6 +608,8 @@ lv_display_t *tab5_display_start(esp_lcd_panel_handle_t panel, esp_lcd_touch_han
     lv_display_set_flush_cb(display, flush);
     lv_display_set_flush_wait_cb(display, flush_wait);
     lv_display_set_rotation(display, ROTATION);
+    if (glue.align > 1U)
+        lv_display_add_event_cb(display, round_area, LV_EVENT_INVALIDATE_AREA, NULL);
     lv_display_add_event_cb(display, refresh_event, LV_EVENT_REFR_START, NULL);
     lv_display_add_event_cb(display, refresh_event, LV_EVENT_REFR_READY, NULL);
     lv_display_add_event_cb(display, refresh_event, LV_EVENT_RENDER_START, NULL);
@@ -589,6 +650,9 @@ lv_display_t *tab5_display_start(esp_lcd_panel_handle_t panel, esp_lcd_touch_han
     ESP_LOGI(TAG, "internal RAM left: %u KB", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
     ESP_LOGI(TAG, "rotation: %s (frame buffer at %p)",
              glue.ppa != NULL ? "PPA, straight into the frame buffer" : "CPU, then DMA2D copy", glue.fb);
+    if (scale != 100U)
+        ESP_LOGI(TAG, "interface scale %u %%: LVGL draws %dx%d, the PPA enlarges it to the panel", scale,
+                 (int)lv_display_get_horizontal_resolution(display), (int)lv_display_get_vertical_resolution(display));
     if (internal)
         ESP_LOGI(TAG, "LVGL %dx%d (turned 90°), buffers in internal RAM: two bands of %d lines, %u KB each",
                  (int)lv_display_get_horizontal_resolution(display), (int)lv_display_get_vertical_resolution(display),

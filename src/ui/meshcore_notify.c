@@ -16,6 +16,7 @@ typedef struct {
     bool mixed;            /* the banner covers several conversations */
     uint32_t contacts_seen; /* new-contact count already announced or seen */
     bool contact;          /* the banner shows a new contact */
+    bool update;           /* the banner shows a new version */
     uint8_t node[MESHCORE_MODEL_KEY_PREFIX];
 } notify_t;
 
@@ -29,6 +30,7 @@ static void hide(notify_t *n)
     n->count = 0;
     n->mixed = false;
     n->contact = false;
+    n->update = false;
     lv_obj_set_hidden(n->banner, true);
 }
 
@@ -43,11 +45,14 @@ static void clicked(lv_event_t *e)
 {
     notify_t *n = lv_event_get_user_data(e);
     size_t conversation = n->conversation;
-    bool contact = n->contact;
+    bool contact = n->contact, update = n->update;
     uint8_t node[MESHCORE_MODEL_KEY_PREFIX];
     memcpy(node, n->node, sizeof(node));
     hide(n);
-    if (contact) {
+    if (update) {
+        if (n->ops.open_update != NULL)
+            n->ops.open_update(n->ops.user);
+    } else if (contact) {
         if (n->ops.open_node != NULL)
             n->ops.open_node(n->ops.user, node);
     } else if (n->ops.open != NULL) {
@@ -200,7 +205,7 @@ static void new_contact(notify_t *n)
      * does not keep (not added) comes back as "new" after each start. */
     if (node == NULL || meshcore_seen_check_and_add(node->key))
         return;
-    if (!p->new_contact_alert || p->dnd || (!lv_obj_is_hidden(n->banner) && !n->contact))
+    if (!p->new_contact_alert || p->dnd || (!lv_obj_is_hidden(n->banner) && !n->contact && !n->update))
         return;
     char title[96], text[96];
     snprintf(title, sizeof(title), "Nouveau contact • %s", node->name[0] ? node->name : "sans nom");
@@ -209,9 +214,11 @@ static void new_contact(notify_t *n)
     lv_label_set_text(n->title, title);
     lv_label_set_text(n->text, text);
     n->contact = true;
+    n->update = false;
     n->count = 0;
     memcpy(n->node, node->key, sizeof(n->node));
     show(n);
+    meshcore_device_play(MESHCORE_SOUND_CONTACT, false); /* 0.9.0: heard with its banner */
 }
 
 void meshcore_notify_update(lv_obj_t *notify)
@@ -257,7 +264,7 @@ void meshcore_notify_update(lv_obj_t *notify)
     if (meshcore_device_prefs()->dnd)
         return; /* Ne pas déranger: the messages wait in Messages, unread */
     /* Messages still on a banner shown for the same place add up. */
-    bool same = !lv_obj_is_hidden(n->banner) && !n->contact;
+    bool same = !lv_obj_is_hidden(n->banner) && !n->contact && !n->update;
     unsigned int total = fresh + (same ? n->count : 0);
     bool together = one_place && !(same && (n->mixed || n->conversation != where));
     const meshcore_conversation_t *conv = meshcore_model_conversation(model, where);
@@ -281,7 +288,26 @@ void meshcore_notify_update(lv_obj_t *notify)
     n->count = total;
     n->mixed = !together;
     n->contact = false;
+    n->update = false;
     show(n);
+    meshcore_device_play(MESHCORE_SOUND_MESSAGE, false); /* 0.9.0: one chime per banner update */
+}
+
+void meshcore_notify_show_update(lv_obj_t *notify, const char *version, bool beta)
+{
+    notify_t *n = state(notify);
+    if (n == NULL || version == NULL || meshcore_device_prefs()->dnd ||
+        (!lv_obj_is_hidden(n->banner) && !n->contact && !n->update))
+        return; /* Ne pas déranger, or a message banner on screen */
+    char title[96];
+    snprintf(title, sizeof(title), "Nouvelle version disponible • CORE5 %s%s", version, beta ? " (bêta)" : "");
+    lv_label_set_text(n->title, title);
+    lv_label_set_text(n->text, "Touche pour les détails ; elle s’installe par USB avec le paquet de flash.");
+    n->contact = false;
+    n->update = true;
+    n->count = 0;
+    show(n);
+    meshcore_device_play(MESHCORE_SOUND_UPDATE, false);
 }
 
 bool meshcore_notify_snapshot(lv_obj_t *notify, meshcore_notify_snapshot_t *out)
@@ -292,6 +318,7 @@ bool meshcore_notify_snapshot(lv_obj_t *notify, meshcore_notify_snapshot_t *out)
     memset(out, 0, sizeof(*out));
     out->visible = !lv_obj_is_hidden(n->banner);
     out->contact = n->contact;
+    out->update = n->update;
     out->conversation = n->conversation;
     out->count = n->count;
     snprintf(out->title, sizeof(out->title), "%s", lv_label_get_text(n->title));

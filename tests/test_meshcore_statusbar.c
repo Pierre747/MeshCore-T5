@@ -123,13 +123,13 @@ static void test_binding(int32_t width, int32_t height)
     d.minute = 33;
     CHECK(meshcore_model_set_device(&model, &d));
     CHECK(invalidations > 0 && outside == 0);
-    /* Radio data that nothing shows yet: no redraw at all. */
-    invalidations = 0;
+    /* A node heard: the home radar plots it (0.9.0), the top band is not redrawn. */
+    invalidations = in_band = 0;
     meshcore_node_t n;
     memset(&n, 0, sizeof(n));
     n.key[0] = 1;
     CHECK(meshcore_model_heard_node(&model, &n));
-    CHECK(invalidations == 0);
+    CHECK(in_band == 0);
     /* Module link: the page indicator changes, never the top band. */
     lv_obj_t *home = meshcore_navigation_get_home(nav);
     CHECK(find_text(home, "AUCUN MODULE") != NULL);

@@ -230,3 +230,20 @@ bool meshcore_geo_parse(const char *text, meshcore_geo_point_t *out)
     *out = g;
     return true;
 }
+
+bool meshcore_geo_distance(meshcore_geo_point_t a, meshcore_geo_point_t b, double *metres, double *bearing)
+{
+    if (a.latitude < -90.0 || a.latitude > 90.0 || b.latitude < -90.0 || b.latitude > 90.0 || a.longitude < -180.0 ||
+        a.longitude > 180.0 || b.longitude < -180.0 || b.longitude > 180.0)
+        return false;
+    const double r = 6371008.8, rad = 3.14159265358979323846 / 180.0;
+    double p1 = a.latitude * rad, p2 = b.latitude * rad, dp = p2 - p1, dl = (b.longitude - a.longitude) * rad;
+    double h = sin(dp / 2) * sin(dp / 2) + cos(p1) * cos(p2) * sin(dl / 2) * sin(dl / 2);
+    if (metres != NULL)
+        *metres = 2.0 * r * atan2(sqrt(h), sqrt(h < 1.0 ? 1.0 - h : 0.0));
+    if (bearing != NULL) {
+        double t = atan2(sin(dl) * cos(p2), cos(p1) * sin(p2) - sin(p1) * cos(p2) * cos(dl)) / rad;
+        *bearing = fmod(t + 360.0, 360.0);
+    }
+    return true;
+}

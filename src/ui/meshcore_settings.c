@@ -40,6 +40,7 @@ typedef struct {
     lv_obj_t *scrim, *panel, *field, *status, *save, *cancel, *keyboard;
     meshcore_model_t *model; /* borrowed */
     bool compact, waiting, failed, renamed;
+    bool narrow; /* interface scale 150 % (0.9.0): landscape under 1000 px, short tile names */
     meshcore_mesh_options_t mesh_options; /* stage 2 sections (0.8.0) */
 } settings_t;
 
@@ -768,15 +769,15 @@ static bool build_landing(settings_t *s)
         lv_obj_set_grid_cell(b, LV_GRID_ALIGN_STRETCH, (int32_t)(i % per_row), 1, LV_GRID_ALIGN_STRETCH,
                              (int32_t)(i / per_row), 1);
         lv_obj_set_style_pad_all(b, c ? 6 : 16, 0);
-        lv_obj_set_style_pad_top(b, c ? 34 : 60, 0);
+        lv_obj_set_style_pad_top(b, c ? 34 : s->narrow ? 46 : 60, 0);
         lv_obj_set_style_pad_row(b, c ? 0 : 4, 0);
         s->tile_name[i] = wrap_label(b, c ? meshcore_typography_micro() : meshcore_typography_navigation(1280), 0xF2ECFF,
                                      false); /* compact: on two lines */
         s->tile_state[i] = wrap_label(b, c ? meshcore_typography_micro() : meshcore_typography_mono(), 0xA99DBE, c);
         if (s->tile_state[i] == NULL)
             return false;
-        lv_label_set_text_static(s->tile_name[i], c ? cats[i].brief : cats[i].name);
-        lv_obj_set_hidden(s->tile_state[i], c);
+        lv_label_set_text_static(s->tile_name[i], c || s->narrow ? cats[i].brief : cats[i].name);
+        lv_obj_set_hidden(s->tile_state[i], c || s->narrow);
     }
     return true;
 }
@@ -899,7 +900,9 @@ static bool build_parts(settings_t *s)
     if (theme == NULL || !move(layout, col[MESHCORE_OPTIONS_KEYBOARD]) || !move(language, col[MESHCORE_OPTIONS_KEYBOARD]) ||
         !move(clock, col[MESHCORE_OPTIONS_CLOCK]) || sound == NULL)
         return false;
-    lv_obj_set_hidden(sound, true); /* no audio driver on the Tab5 yet */
+    /* Son (0.9.0): with the notifications, where its sounds come from. */
+    if (!move(sound, col[MESHCORE_OPTIONS_NOTIFICATIONS]))
+        return false;
     /* Stockage, Diagnostic: the tools holder's sections (Outils, Sauvegardes,
      * Données de la microSD, Journaux); the reset goes to a danger zone. */
     if ((s->tools = meshcore_tools_settings_create(col[MESHCORE_OPTIONS_STORAGE], c)) == NULL)
@@ -917,14 +920,10 @@ static bool build_parts(settings_t *s)
                            true, 0x81758E, true, c) == NULL)
         return false;
     retitle(danger, "Zone de danger");
-    /* Mise à jour et à propos: the version and RECHERCHER (GitHub Releases,
-     * 0.8.1); the automatic check stays hidden until it exists. */
+    /* Mise à jour et à propos: the version, RECHERCHER (GitHub Releases,
+     * 0.8.1) and the automatic check (0.9.0). */
     if ((s->update = meshcore_update_settings_create(col[MESHCORE_OPTIONS_ABOUT], c)) == NULL)
         return false;
-    meshcore_device_settings_snapshot_t us;
-    if (!meshcore_device_settings_snapshot(s->update, &us) || us.auto_check == NULL)
-        return false;
-    lv_obj_set_hidden(lv_obj_get_parent(us.auto_check), true);
     return true;
 }
 
@@ -952,6 +951,10 @@ lv_obj_t *meshcore_settings_create(lv_obj_t *workspace)
     }
     s->workspace = workspace;
     s->compact = meshcore_ui_compact(workspace);
+    {
+        lv_display_t *d = lv_obj_get_display(workspace);
+        s->narrow = !s->compact && d != NULL && lv_display_get_horizontal_resolution(d) < 1000;
+    }
     s->open = -1;
     s->frame = meshcore_ui_panel(body);
     if (s->frame == NULL)

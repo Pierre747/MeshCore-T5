@@ -50,7 +50,10 @@ esp_err_t tab5_board_ext_5v(bool on);
 esp_err_t tab5_board_wifi_power(bool on);
 /* Camera sensor out of reset (expander 0x43, P6), or held in it. */
 esp_err_t tab5_board_camera_enable(bool on);
-/* The system I2C bus (GPIO 31/32): expanders, touch, INA226, camera SCCB. */
+/* Speaker amplifier (NS4150B, expander 0x43, P1): on only while a sound
+ * plays (no hiss, no current at rest). */
+esp_err_t tab5_board_speaker(bool on);
+/* The system I2C bus (GPIO 31/32): expanders, touch, INA226, camera SCCB, ES8388. */
 i2c_master_bus_handle_t tab5_board_i2c(void);
 /* Level read back on the C6 power pin (expander 0x44, P0): 1 on, 0 off, -1 unreadable. */
 int tab5_board_wifi_power_level(void);

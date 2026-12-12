@@ -20,6 +20,13 @@
  * screens; a result is shown by the section that asked. */
 static meshcore_update_check_t updates;
 static bool updates_ready;
+/* Automatic check (0.9.0): when it last ran (lv tick), whether it ever did,
+ * the version already announced, and who shows the banner. */
+static uint32_t auto_last_ms;
+static bool auto_ran;
+static char auto_told[24]; /* as meshcore_update_release_t.tag */
+static void (*auto_notice)(void *, const char *, bool);
+static void *auto_notice_context;
 #define TICK_MS 300U
 
 typedef enum { DISPLAY, BLUETOOTH, TOOLS, UPDATE } kind_t;
@@ -31,9 +38,9 @@ typedef struct {
     lv_timer_t *timer;
     meshcore_model_t *model; /* borrowed (tools) */
     /* display */
-    lv_obj_t *theme[2], *sound, *volume, *volume_text, *touch_sound, *layout[3], *language[2], *language_note,
+    lv_obj_t *theme[2], *sound, *volume, *volume_text, *touch_sound, *sound_test, *layout[3], *language[2], *language_note,
         *clock_24h, *zone_less, *zone_more, *zone, *time_auto, *time_row, *hour_less, *hour_more, *minute_less,
-        *minute_more, *time, *set_time, *backlight, *backlight_text, *sleep_less, *sleep_more, *sleep, *lock_less,
+        *minute_more, *time, *set_time, *backlight, *backlight_text, *scale, *scale_note, *sleep_less, *sleep_more, *sleep, *lock_less,
         *lock_more, *lock, *saver, *off_row, *off_less, *off_more, *off;
     int hour, minute; /* time being set by hand */
     /* Bluetooth */
@@ -54,6 +61,7 @@ typedef struct {
     /* update */
     lv_obj_t *check, *update_status, *auto_check, *beta;
     bool checking;
+    bool auto_run; /* the check under way is the automatic one */
     /* Its sections, which Options may move to other pages (0.7.0): the
      * holder is in view when one of them is. */
     lv_obj_t *sections[8];
@@ -134,6 +142,7 @@ static void refresh_display(holder_t *h)
     meshcore_form_set(h->volume_text, t);
     lv_obj_set_state(h->touch_sound, LV_STATE_CHECKED, p->touch_sound);
     lv_obj_set_state(h->touch_sound, LV_STATE_DISABLED, !p->sound);
+    lv_obj_set_state(h->sound_test, LV_STATE_DISABLED, p->volume == 0);
     meshcore_form_choose(h->layout, 3, p->layout);
     meshcore_form_choose(h->language, 2, p->language);
     meshcore_form_set(h->language_note, p->language == MESHCORE_LANGUAGE_FR
@@ -150,6 +159,12 @@ static void refresh_display(holder_t *h)
     lv_slider_set_value(h->backlight, (int32_t)p->backlight, LV_ANIM_OFF);
     snprintf(t, sizeof(t), "%u %%", p->backlight);
     meshcore_form_set(h->backlight_text, t);
+    lv_obj_set_state(h->scale, LV_STATE_CHECKED, p->ui_scale == 125);
+    meshcore_form_set(h->scale_note,
+                      meshcore_device_ui_scale() == p->ui_scale
+                          ? "Boutons, textes et carte un quart plus grands, au prix d’un peu de netteté. Tab5 "
+                            "seulement ; s’applique au redémarrage."
+                          : "Redémarre la Tab5 pour appliquer ce réglage.");
     meshcore_prefs_duration_text(p->sleep_s, t, sizeof(t));
     meshcore_form_set(h->sleep, t);
     meshcore_prefs_duration_text(p->lock_s, t, sizeof(t));
@@ -200,6 +215,13 @@ static void display_clicked(lv_event_t *e)
     refresh_display(h);
 }
 
+/* ESSAYER: the message chime at the chosen volume, even in Ne pas déranger. */
+static void sound_test(lv_event_t *e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_CLICKED)
+        meshcore_device_play(MESHCORE_SOUND_MESSAGE, true);
+}
+
 static void display_changed(lv_event_t *e)
 {
     holder_t *h = lv_event_get_user_data(e);
@@ -216,6 +238,8 @@ static void display_changed(lv_event_t *e)
         p.time_auto = on;
     else if (t == h->saver)
         p.screensaver = on;
+    else if (t == h->scale)
+        p.ui_scale = on ? 125U : 100U;
     else if (t == h->volume)
         p.volume = (unsigned int)lv_slider_get_value(t);
     else if (t == h->backlight)
@@ -250,9 +274,14 @@ lv_obj_t *meshcore_display_settings_create(lv_obj_t *column, bool compact)
         (h->volume = meshcore_form_slider(row, 0, 100, c, display_changed, h)) == NULL ||
         (h->volume_text = meshcore_form_text(row, "", true, 0xF0E8FF, false, c)) == NULL ||
         (h->touch_sound = meshcore_form_switch(sec, "Clic à chaque toucher", c, display_changed, h)) == NULL ||
-        meshcore_form_text(sec, "Haut-parleur de la Tab5 (à valider sur le matériel) ; le simulateur reste muet.", true,
-                           0x81758E, true, c) == NULL)
+        (h->sound_test = meshcore_form_button(sec, "ESSAYER", false, c, sound_test, h)) == NULL ||
+        meshcore_form_text(sec, "Un carillon à chaque nouveau message ou nouveau contact, par le haut-parleur de la "
+                                "Tab5. Muet en Ne pas déranger et dans la conversation ouverte ; le simulateur reste "
+                                "muet.",
+                           true, 0x81758E, true, c) == NULL)
         return fail(h, "Son");
+    /* The click at each touch waits: one sound per notification for now. */
+    lv_obj_set_hidden(lv_obj_get_parent(h->touch_sound), true);
     /* Clavier */
     if ((sec = meshcore_form_section(h->holder, "Clavier", c)) == NULL || (row = meshcore_form_row(sec, c)) == NULL)
         return fail(h, "Clavier");
@@ -285,7 +314,9 @@ lv_obj_t *meshcore_display_settings_create(lv_obj_t *column, bool compact)
     if ((sec = meshcore_form_section(h->holder, "Affichage", c)) == NULL || (row = meshcore_form_row(sec, c)) == NULL ||
         meshcore_form_text(row, "Rétroéclairage", true, 0xE6DCF7, false, c) == NULL ||
         (h->backlight = meshcore_form_slider(row, 10, 100, c, display_changed, h)) == NULL ||
-        (h->backlight_text = meshcore_form_text(row, "", true, 0xF0E8FF, false, c)) == NULL)
+        (h->backlight_text = meshcore_form_text(row, "", true, 0xF0E8FF, false, c)) == NULL ||
+        (h->scale = meshcore_form_switch(sec, "Interface agrandie (125 %)", c, display_changed, h)) == NULL ||
+        (h->scale_note = meshcore_form_text(sec, "", true, 0x81758E, true, c)) == NULL)
         return fail(h, "Affichage");
     /* Veille et verrouillage */
     if ((sec = meshcore_form_section(h->holder, "Veille et verrouillage", c)) == NULL ||
@@ -412,9 +443,17 @@ static void bt_switched(lv_event_t *e)
 
 static void update_holder(holder_t *h);
 
+static void auto_update(holder_t *h);
+static void refresh_update(holder_t *h);
+
 static void tick(lv_timer_t *timer)
 {
     holder_t *h = lv_timer_get_user_data(timer);
+    if (h->kind == UPDATE) { /* the automatic check runs out of view too */
+        auto_update(h);
+        if (h->checking)
+            refresh_update(h);
+    }
     bool visible = false;
     for (unsigned int i = 0; i < sizeof(h->sections) / sizeof(h->sections[0]) && h->sections[i] != NULL; ++i)
         visible = visible || lv_obj_is_visible(h->sections[i]);
@@ -764,6 +803,47 @@ static void result_text(const meshcore_update_result_t *r, char *line, size_t si
     }
 }
 
+void meshcore_update_settings_set_notice(void (*notice)(void *context, const char *version, bool beta), void *context)
+{
+    auto_notice = notice;
+    auto_notice_context = context;
+}
+
+void meshcore_update_settings_clear_notice(void *context)
+{
+    if (auto_notice_context == context) {
+        auto_notice = NULL;
+        auto_notice_context = NULL;
+    }
+}
+
+void meshcore_update_settings_auto_reset(void)
+{
+    auto_ran = false;
+    auto_last_ms = 0;
+    auto_told[0] = '\0';
+}
+
+/* Automatic check: MESHCORE_UPDATE_AUTO_FIRST_MS after the start, then every
+ * MESHCORE_UPDATE_AUTO_EVERY_MS; when it could not answer, again after
+ * MESHCORE_UPDATE_AUTO_RETRY_MS. Only with Internet and Hors ligne off. */
+static void auto_update(holder_t *h)
+{
+    const meshcore_prefs_t *p = meshcore_device_prefs();
+    if (h->checking || !p->update_check || !updates_ready || !meshcore_map_network() ||
+        meshcore_map_config()->offline_only)
+        return;
+    uint32_t now = lv_tick_get();
+    bool due = auto_ran ? lv_tick_diff(now, auto_last_ms) >= MESHCORE_UPDATE_AUTO_EVERY_MS
+                        : now >= MESHCORE_UPDATE_AUTO_FIRST_MS;
+    if (!due || !meshcore_update_check_start(&updates, p->update_beta))
+        return;
+    auto_ran = true;
+    auto_last_ms = now;
+    h->checking = h->auto_run = true;
+    meshcore_notice("mise à jour", "vérification automatique lancée");
+}
+
 static void refresh_update(holder_t *h)
 {
     const meshcore_prefs_t *p = meshcore_device_prefs();
@@ -773,6 +853,16 @@ static void refresh_update(holder_t *h)
         meshcore_update_result_t r = meshcore_update_check_result(&updates);
         if (r.state != MESHCORE_UPDATE_CHECKING) {
             h->checking = false;
+            if (h->auto_run) {
+                h->auto_run = false;
+                if (r.state == MESHCORE_UPDATE_FAILED || r.state == MESHCORE_UPDATE_LIMITED) /* again sooner */
+                    auto_last_ms = lv_tick_get() - (MESHCORE_UPDATE_AUTO_EVERY_MS - MESHCORE_UPDATE_AUTO_RETRY_MS);
+                else if (r.state == MESHCORE_UPDATE_NEWER && strcmp(auto_told, r.newest.tag) != 0) {
+                    snprintf(auto_told, sizeof(auto_told), "%s", r.newest.tag); /* once per version */
+                    if (auto_notice != NULL)
+                        auto_notice(auto_notice_context, r.newest.tag, r.newest.prerelease);
+                }
+            }
             char line[320], clock[48] = "";
             time_t now = time(NULL);
             struct tm local;
@@ -851,8 +941,9 @@ lv_obj_t *meshcore_update_settings_create(lv_obj_t *column, bool compact)
         (h->auto_check = meshcore_form_switch(sec, "Rechercher les mises à jour automatiquement", c, update_switched, h)) == NULL ||
         (h->beta = meshcore_form_switch(sec, "Proposer aussi les versions bêta", c, update_switched, h)) == NULL ||
         meshcore_form_text(sec, "RECHERCHER compare cette version aux « Releases » publiées sur GitHub ("
-                                MESHCORE_CORE5_REPOSITORY "). Rien n’est téléchargé : la mise à jour se fait encore par "
-                                "USB, avec le paquet de flash.",
+                                MESHCORE_CORE5_REPOSITORY "). En automatique : une minute après le démarrage, puis une "
+                                "fois par jour, un bandeau quand une nouvelle version paraît. Rien n’est téléchargé : "
+                                "la mise à jour se fait encore par USB, avec le paquet de flash.",
                            true, 0x81758E, true, c) == NULL ||
         (h->timer = lv_timer_create(tick, 150, h)) == NULL)
         return fail(h, "Mise à jour");
@@ -903,6 +994,7 @@ bool meshcore_device_settings_snapshot(lv_obj_t *holder, meshcore_device_setting
         out->sound = h->sound;
         out->volume = h->volume;
         out->touch_sound = h->touch_sound;
+        out->sound_test = h->sound_test;
         memcpy(out->layout, h->layout, sizeof(out->layout));
         memcpy(out->language, h->language, sizeof(out->language));
         out->clock_24h = h->clock_24h;
@@ -920,6 +1012,8 @@ bool meshcore_device_settings_snapshot(lv_obj_t *holder, meshcore_device_setting
         out->lock_less = h->lock_less;
         out->lock_more = h->lock_more;
         out->saver = h->saver;
+        out->scale = h->scale;
+        snprintf(out->scale_note, sizeof(out->scale_note), "%s", lv_label_get_text(h->scale_note));
         out->off_less = h->off_less;
         out->off_more = h->off_more;
         snprintf(out->off, sizeof(out->off), "%s", lv_label_get_text(h->off));

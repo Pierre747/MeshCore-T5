@@ -24,6 +24,8 @@ typedef struct {
     void *user;
     /* Opens a node (tap on a new-contact banner). May be NULL. */
     void (*open_node)(void *user, const uint8_t key[MESHCORE_MODEL_KEY_PREFIX]);
+    /* Opens Options > À propos (tap on a new-version banner, 0.9.0). May be NULL. */
+    void (*open_update)(void *user);
 } meshcore_notify_ops_t;
 
 /* The banner lives on layer (normally lv_display_get_layer_top()); hidden at
@@ -35,10 +37,14 @@ void meshcore_notify_bind_model(lv_obj_t *notify, const meshcore_model_t *model)
 /* After a model change: shows the banner when messages came in. */
 void meshcore_notify_update(lv_obj_t *notify);
 void meshcore_notify_hide(lv_obj_t *notify);
+/* "Nouvelle version disponible" (automatic check, 0.9.0): over anything but
+ * a message banner, with its sound; nothing in Ne pas déranger. */
+void meshcore_notify_show_update(lv_obj_t *notify, const char *version, bool beta);
 
 typedef struct {
     bool visible;
     bool contact;          /* a new-contact banner (else messages) */
+    bool update;           /* a new-version banner */
     size_t conversation;   /* of the newest message shown */
     unsigned int count;    /* messages announced by this banner */
     char title[96], text[192];

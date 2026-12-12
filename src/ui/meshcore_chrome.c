@@ -121,7 +121,8 @@ static void icon(lv_event_t *e)
     /* With a visible name below, the icon sits in the upper part of the tile. */
     lv_obj_t *name = lv_obj_get_child(obj, 0);
     bool labelled = name != NULL && !lv_obj_is_hidden(name);
-    int32_t cx = (a.x1 + a.x2) / 2, cy = labelled ? a.y1 + 27 : (a.y1 + a.y2) / 2;
+    /* Short tiles (interface scale, 0.9.0): the icon higher, over a smaller name. */
+    int32_t cx = (a.x1 + a.x2) / 2, cy = labelled ? a.y1 + (lv_area_get_height(&a) < 70 ? 18 : 27) : (a.y1 + a.y2) / 2;
     int32_t mid = (a.y1 + a.y2) / 2;
     uint32_t color = lv_obj_has_state(obj, LV_STATE_CHECKED) ? 0xD9B8FF : 0x8F82A9;
     if (lv_obj_has_state(obj, LV_STATE_CHECKED))

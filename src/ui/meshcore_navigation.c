@@ -5,6 +5,7 @@
 #include "meshcore_messages.h"
 #include "meshcore_notify.h"
 #include "meshcore_contacts.h"
+#include "meshcore_device_settings.h"
 #include "meshcore_device.h"
 #include "meshcore_motion.h"
 #include "app/meshcore_mesh_auto.h"
@@ -197,6 +198,25 @@ static void notify_node(void *user, const uint8_t key[MESHCORE_MODEL_KEY_PREFIX]
     meshcore_navigation_select(nav, MESHCORE_TAB_CONTACTS);
     meshcore_contacts_show_node(s->contacts, key);
 }
+/* A new version (automatic check, 0.9.0): the banner; a tap opens
+ * Options > À propos. */
+static void update_notice(void *context, const char *version, bool beta)
+{
+    navigation_t *s = context != NULL ? lv_obj_get_user_data(context) : NULL;
+    if (s != NULL && s->notify != NULL)
+        meshcore_notify_show_update(s->notify, version, beta);
+}
+
+static void notify_update(void *user)
+{
+    lv_obj_t *nav = user;
+    navigation_t *s = lv_obj_get_user_data(nav);
+    if (s == NULL || s->settings == NULL)
+        return;
+    meshcore_navigation_select(nav, MESHCORE_TAB_SETTINGS);
+    meshcore_settings_open(s->settings, MESHCORE_OPTIONS_ABOUT);
+}
+
 /* The banner can go first (its layer is deleted with the display). */
 static void notify_deleted(lv_event_t *e)
 {
@@ -283,6 +303,7 @@ static void nav_event(lv_event_t *e)
     lv_event_code_t code = lv_event_get_code(e);
     if (code == LV_EVENT_DELETE) {
         meshcore_device_clear_saver_source(nav);
+        meshcore_update_settings_clear_notice(nav);
         if (s->model)
             meshcore_model_unsubscribe(s->model, model_changed, nav);
         if (s->refresh != NULL)
@@ -388,6 +409,10 @@ lv_obj_t *meshcore_navigation_create(lv_obj_t *parent)
     }
     surface(nav);
     bool compact = meshcore_ui_compact(nav);
+    /* Interface scale 150 % (0.9.0): landscape, but 480 lines; the five
+     * tiles of the bar are shorter to fit them. */
+    lv_display_t *shown_on = lv_obj_get_display(nav);
+    bool short_bar = !compact && shown_on != NULL && lv_display_get_vertical_resolution(shown_on) < 640;
     lv_obj_set_size(nav, lv_pct(100), lv_pct(100));
     lv_obj_center(nav);
     lv_obj_set_scrollable(nav, false);
@@ -415,8 +440,8 @@ lv_obj_t *meshcore_navigation_create(lv_obj_t *parent)
     lv_obj_set_style_border_side(bar, LV_BORDER_SIDE_RIGHT, 0);
     lv_obj_set_style_border_width(bar, 1, 0);
     lv_obj_set_style_border_color(bar, lv_color_hex(0x32283E), 0);
-    lv_obj_set_style_pad_top(bar, compact ? 18 : 38, 0);
-    lv_obj_set_style_pad_row(bar, compact ? 12 : 14, 0);
+    lv_obj_set_style_pad_top(bar, compact ? 18 : short_bar ? 14 : 38, 0);
+    lv_obj_set_style_pad_row(bar, compact ? 12 : short_bar ? 8 : 14, 0);
     lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     if (lv_obj_add_event_cb(content, content_event, LV_EVENT_ALL, nav) == NULL)
         goto fail;
@@ -467,7 +492,7 @@ lv_obj_t *meshcore_navigation_create(lv_obj_t *parent)
         lv_obj_set_flex_grow(button, 0);
         /* Labelled tiles on the landscape layout: icon above a readable name,
          * one larger touch target. The compact layout keeps icons only. */
-        lv_obj_set_size(button, compact ? 34 : 98, compact ? 40 : 78);
+        lv_obj_set_size(button, compact ? 34 : 98, compact ? 40 : short_bar ? 58 : 78);
         lv_obj_set_style_radius(button, 9, 0);
         lv_obj_set_style_border_side(button, LV_BORDER_SIDE_FULL, 0);
         lv_obj_set_style_border_side(button, LV_BORDER_SIDE_FULL, LV_STATE_CHECKED);
@@ -490,10 +515,11 @@ lv_obj_t *meshcore_navigation_create(lv_obj_t *parent)
         if (!label)
             goto fail;
         /* The label inherits font and state colours from its button. */
-        lv_obj_set_style_text_font(button, meshcore_typography_navigation(1280), 0);
+        /* Short tiles (480-576 lines): a smaller name under a higher icon. */
+        lv_obj_set_style_text_font(button, meshcore_typography_navigation(short_bar ? 320 : 1280), 0);
         lv_obj_set_style_text_color(button, lv_color_hex(0x9C90B4), 0);
         lv_obj_set_style_text_color(button, lv_color_hex(0xE2CCFF), LV_STATE_CHECKED);
-        lv_obj_align(label, LV_ALIGN_BOTTOM_MID, 0, -7);
+        lv_obj_align(label, LV_ALIGN_BOTTOM_MID, 0, short_bar ? -5 : -7);
         lv_obj_set_hidden(label, compact);
         if (!meshcore_chrome_style_button(button, i))
             goto fail;
@@ -503,12 +529,14 @@ lv_obj_t *meshcore_navigation_create(lv_obj_t *parent)
         goto fail;
     {
         const meshcore_notify_ops_t ops = {
-            .open = notify_open, .reading = notify_reading, .user = nav, .open_node = notify_node};
+            .open = notify_open, .reading = notify_reading, .user = nav, .open_node = notify_node,
+            .open_update = notify_update};
         lv_display_t *display = lv_obj_get_display(nav);
         s->notify = display ? meshcore_notify_create(lv_display_get_layer_top(display), &ops) : NULL;
         if (!s->notify || lv_obj_add_event_cb(s->notify, notify_deleted, LV_EVENT_DELETE, nav) == NULL)
             goto fail;
     }
+    meshcore_update_settings_set_notice(update_notice, nav);
     lv_tabview_set_active(nav, 0, LV_ANIM_OFF);
     lv_obj_update_layout(nav);
     sync_pages(nav);

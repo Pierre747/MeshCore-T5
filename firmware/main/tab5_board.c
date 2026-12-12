@@ -40,6 +40,7 @@ static const char *TAG = "tab5";
 #define BACKLIGHT_CH    LEDC_CHANNEL_1
 #define TOUCH_INT_GPIO  GPIO_NUM_23
 /* Expander 0x43 */
+#define PIN_SPEAKER_EN  IO_EXPANDER_PIN_NUM_1 /* NS4150B amplifier (BSP: BSP_SPEAKER_EN) */
 #define PIN_EXT_5V      IO_EXPANDER_PIN_NUM_2
 /* Expander 0x44 (M5Tab5-UserDemo, bsp_io_expander_pi4ioe_init). Not driven
  * before 0.4.1: charging stayed disabled (the IP2326 only charges once the
@@ -143,6 +144,15 @@ const char *tab5_board_screen_name(void)
 }
 
 i2c_master_bus_handle_t tab5_board_i2c(void) { return i2c; }
+
+esp_err_t tab5_board_speaker(bool on)
+{
+    ESP_RETURN_ON_FALSE(expander != NULL, ESP_ERR_INVALID_STATE, TAG, "board not initialised");
+    esp_err_t err = esp_io_expander_set_dir(expander, PIN_SPEAKER_EN, IO_EXPANDER_OUTPUT);
+    err |= esp_io_expander_set_output_mode(expander, PIN_SPEAKER_EN, IO_EXPANDER_OUTPUT_MODE_PUSH_PULL);
+    err |= esp_io_expander_set_level(expander, PIN_SPEAKER_EN, on ? 1 : 0);
+    return err == ESP_OK ? ESP_OK : ESP_FAIL;
+}
 
 esp_err_t tab5_board_camera_enable(bool on)
 {

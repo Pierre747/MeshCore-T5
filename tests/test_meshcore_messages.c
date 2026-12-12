@@ -367,7 +367,7 @@ static void test_screen(int32_t width, int32_t height)
         lv_obj_get_coords(input, &in);
         CHECK(meshcore_keyboard_docked(keyboard) && lv_obj_get_parent(keyboard) == lv_obj_get_screen(stage));
         CHECK(kb.x1 == 0 && kb.x2 == width - 1 && kb.y2 == height - 1);
-        CHECK(lv_area_get_height(&kb) == MESHCORE_KEYBOARD_DOCKED_HEIGHT && in.y2 < kb.y1);
+        CHECK(lv_area_get_height(&kb) == meshcore_keyboard_docked_height(lv_display_get_vertical_resolution(display)) && in.y2 < kb.y1);
     } else {
         CHECK(!meshcore_keyboard_docked(keyboard));
     }
@@ -767,6 +767,7 @@ int main(void)
     test_status_texts();
     test_screen(1280, 720);
     test_screen(320, 480);
+    test_screen(1024, 576); /* interface scale 125 % (0.9.0) */
     test_channels_and_sharing(1280, 720);
     test_channels_and_sharing(320, 480);
     CHECK(lv_mem_test() == LV_RESULT_OK);

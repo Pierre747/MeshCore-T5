@@ -75,6 +75,32 @@ bool meshcore_radar_snapshot(lv_obj_t * radar, meshcore_radar_snapshot_t * outpu
  * animation time. Callsigns and
  * names must be non-empty strings that fit, names valid UTF-8. */
 bool meshcore_radar_set_contacts(lv_obj_t * radar, const meshcore_radar_contact_t * contacts, size_t count);
+/* Real plot (0.9.0): the nodes at their true bearing (north up) and
+ * distance from the Tab5, on rings labelled with the range; a node whose
+ * position is unknown (or all of them, when the Tab5's own is) sits on the
+ * outer edge, hollow, its tag saying so. Drawn still or animated alike, in
+ * place of the illustrative nodes and tracks, which it hides while set. */
+#define MESHCORE_RADAR_MAX_PLOTS 12
+#define MESHCORE_RADAR_DETAIL_SIZE 48
+#define MESHCORE_RADAR_NOTE_SIZE 64
+typedef struct {
+    int16_t x, y;  /* thousandths of the radius, x east, y south (screen); on the edge when !located */
+    bool located;
+    char name[MESHCORE_RADAR_NAME_SIZE];     /* "RELAIS TOIT" */
+    char detail[MESHCORE_RADAR_DETAIL_SIZE]; /* "2,3 KM • 045°", "POS. INCONNUE" */
+} meshcore_radar_plot_t;
+/* range: the outer ring ("10 KM"; "" when nothing is located); note: a
+ * line under the scope ("" for none). Copies; redraws only on a change.
+ * on false: back to the illustrative radar. */
+bool meshcore_radar_set_plot(lv_obj_t * radar, bool on, const meshcore_radar_plot_t * plots, size_t count,
+                             const char * range, const char * note);
+typedef struct {
+    bool on;
+    size_t count, located;
+    char range[16], note[MESHCORE_RADAR_NOTE_SIZE];
+} meshcore_radar_plot_snapshot_t;
+bool meshcore_radar_plot_snapshot(lv_obj_t * radar, meshcore_radar_plot_snapshot_t * output,
+                                  meshcore_radar_plot_t * plots /* MESHCORE_RADAR_MAX_PLOTS or NULL */);
 /* index < track_count of the snapshot. */
 bool meshcore_radar_track_snapshot(lv_obj_t * radar, size_t index, meshcore_radar_track_snapshot_t * output);
 bool meshcore_radar_echo_snapshot(lv_obj_t * radar, size_t index,

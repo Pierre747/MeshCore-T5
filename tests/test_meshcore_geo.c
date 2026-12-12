@@ -70,5 +70,16 @@ int main(void)
     CHECK(!meshcore_tiles_decode(file, sizeof(file) - 1, pixels) && !meshcore_tiles_decode(NULL, 0, pixels));
 
     puts("Geo: Mercator, capitals, coordinates; BIN tile decoding passed");
+    /* Distance and bearing (0.9.0, the radar): Marmande to Bordeaux, about
+     * 73 km to the north-west; a point due east; and nonsense refused. */
+    {
+        meshcore_geo_point_t marmande = {44.5000, 0.1650}, bordeaux = {44.8378, -0.5792}, east = {44.5000, 0.2650};
+        double d, b;
+        CHECK(meshcore_geo_distance(marmande, bordeaux, &d, &b) && d > 68000.0 && d < 72000.0 && b > 295.0 && b < 310.0);
+        CHECK(meshcore_geo_distance(marmande, east, &d, &b) && d > 7800.0 && d < 8000.0 && b > 89.0 && b < 91.0);
+        CHECK(meshcore_geo_distance(marmande, marmande, &d, NULL) && d < 0.001);
+        meshcore_geo_point_t bad = {91.0, 0.0};
+        CHECK(!meshcore_geo_distance(marmande, bad, &d, &b));
+    }
     return EXIT_SUCCESS;
 }

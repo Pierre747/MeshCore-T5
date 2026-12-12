@@ -902,9 +902,14 @@ static lv_obj_t *action_button(contacts_t *s, lv_obj_t *parent, const char *labe
     if (l == NULL)
         return NULL;
     /* Compact layout: the label does not fit, the icon alone stands for the
-     * action (sonar: discover; antenna and waves: advertise). */
-    lv_obj_set_size(b, s->compact ? 42 : 214, s->compact ? 36 : 48);
-    lv_obj_set_hidden(l, s->compact);
+     * action (sonar: discover; antenna and waves: advertise). Interface
+     * scale (0.9.0): 1024 wide, narrower buttons; 852, the icons alone. */
+    lv_display_t *d = lv_obj_get_display(parent);
+    int32_t screen_w = d != NULL ? lv_display_get_horizontal_resolution(d) : 1280;
+    bool icon = s->compact || screen_w < 1000;
+    bool narrow = !icon && screen_w < 1200;
+    lv_obj_set_size(b, icon ? 42 : narrow ? 166 : 214, s->compact ? 36 : 48);
+    lv_obj_set_hidden(l, icon);
     lv_obj_set_style_radius(b, 10, 0);
     lv_obj_set_style_border_width(b, 1, 0);
     lv_obj_set_style_border_color(b, lv_color_hex(0x9A6BE8), 0);
@@ -913,7 +918,7 @@ static lv_obj_t *action_button(contacts_t *s, lv_obj_t *parent, const char *labe
     lv_obj_set_style_shadow_color(b, lv_color_hex(0x9A5DFF), 0);
     lv_obj_set_style_shadow_opa(b, 110, 0);
     lv_obj_set_style_bg_color(b, lv_color_hex(0x3B2368), LV_STATE_PRESSED);
-    lv_obj_set_style_text_letter_space(l, 2, 0);
+    lv_obj_set_style_text_letter_space(l, narrow ? 0 : 2, 0);
     lv_obj_set_align(l, LV_ALIGN_LEFT_MID);
     lv_obj_set_x(l, 56);
     if (lv_obj_add_event_cb(b, draw_button, LV_EVENT_DRAW_MAIN_END, s) == NULL)

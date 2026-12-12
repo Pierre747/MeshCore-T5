@@ -144,6 +144,28 @@ void meshcore_device_set_backlight_hook(void (*hook)(unsigned int percent))
 
 void meshcore_device_set_time_hook(void (*hook)(bool, const char *, int, int)) { dev.time = hook; }
 
+static unsigned int ui_scale = 100U;
+
+void meshcore_device_set_ui_scale(unsigned int percent) { ui_scale = percent; }
+unsigned int meshcore_device_ui_scale(void) { return ui_scale; }
+
+static bool (*sound_hook)(meshcore_sound_t, unsigned int);
+static unsigned int sounds;
+
+void meshcore_device_set_sound_hook(bool (*hook)(meshcore_sound_t, unsigned int)) { sound_hook = hook; }
+
+bool meshcore_device_play(meshcore_sound_t sound, bool force)
+{
+    if (!force && (!dev.prefs.sound || dev.prefs.dnd))
+        return false;
+    if (dev.prefs.volume == 0 || sound >= MESHCORE_SOUND_COUNT)
+        return false;
+    ++sounds;
+    return sound_hook != NULL && sound_hook(sound, dev.prefs.volume);
+}
+
+unsigned int meshcore_device_sounds(void) { return sounds; }
+
 void meshcore_device_set_card_secrets_hooks(bool (*describe)(meshcore_card_secrets_t *),
                                             bool (*recover)(meshcore_card_secrets_t *))
 {

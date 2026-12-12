@@ -276,6 +276,35 @@ est alimenté dès le début de `app_main`, comme dans le firmware d’usine.
   recalcule le flou à chaque image, et les grands panneaux en avaient de 30
   à 40 px.
 
+## Depuis la 0.9.0
+
+- **Son des notifications** : un carillon à deux notes pour un message, trois
+  pour un nouveau contact, une pour une nouvelle version, par le haut-parleur
+  de la Tab5 (codec ES8388 en I2C 0x10, I2S MCLK G30 / BCLK G27 / LRCK G29 /
+  DOUT G26, amplificateur NS4150B par la broche P1 de l'extension 0x43,
+  allumé seulement pendant le son). Sons générés en code
+  (`meshcore_sound`), volume par l'atténuation numérique du codec. Muet en
+  Ne pas déranger et dans la conversation ouverte. Options › Notifications ›
+  Son (Sons, Volume, ESSAYER) ; le clic à chaque toucher reste à faire.
+  Séquence du codec reprise d'esp_codec_dev (es8388.c, Apache-2.0).
+- **Vérification automatique des mises à jour** : une minute après le
+  démarrage puis une fois par jour (de nouveau après une heure quand GitHub
+  n'a pas répondu), seulement avec Internet et Hors ligne coupé. Une version
+  plus récente : un bandeau « Nouvelle version disponible », une seule fois
+  par version ; le toucher ouvre Options › À propos.
+- **Radar à positions réelles** (Accueil) : les 12 nœuds entendus le plus
+  récemment, à leur vrai cap (nord en haut) et leur vraie distance depuis la
+  position GPS ou fixe de la Tab5, sur une portée choisie pour trois quarts
+  d'entre eux (500 m à 500 km) ; les plus lointains et ceux sans position au
+  bord, leur étiquette le dit. Sans position de la Tab5, tous au bord avec une
+  note.
+- **Interface agrandie (125 %)** : Options › Écran › Affichage. LVGL dessine
+  en 1024 × 576 et le PPA agrandit chaque zone pendant la rotation (zones
+  alignées sur 4 pixels, pas de raccord) ; repli processeur sans le PPA ;
+  toucher ramené à l'échelle. Appliqué au redémarrage. Les écrans ont été
+  vérifiés à 1024 × 576 (tests de mise en page et d'interactions). 150 %
+  (852 × 480) demande encore une passe de mise en page.
+
 ## Depuis la 0.8.4
 
 - **24 Ko de RAM interne rendus** : une vérification terminée (test

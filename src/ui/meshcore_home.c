@@ -3,6 +3,8 @@
 #include "meshcore_typography.h"
 #include "meshcore_ui_common.h"
 #include "meshcore_workspace.h"
+#include "app/meshcore_geo.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -17,12 +19,14 @@ typedef struct {
     meshcore_action_state_t discovery_shown;
     lv_obj_t *radar;               /* SITREP: contacts shown after an advert or a discovery */
     bool compact;
+    bool narrow; /* interface scale (0.9.0): the shortcut as an icon, the age without its scope */
     /* ANNONCER animation: waves from the antenna and a sweep across the
      * button for HOME_ADVERT_SHOW_MS at least, then a flash. */
     lv_timer_t *anim;
     lv_obj_t *card; /* the network card: the waves are drawn over it */
     uint32_t anim_start, flash_start;
     bool animating, flashing, shortcut_busy;
+    lv_timer_t *plot_timer; /* the radar follows the Tab5's own position too */
 } panel_t;
 
 #define HOME_ADVERT_SHOW_MS 1800U /* the radio sends an advert in a few ms: shown this long */
@@ -46,6 +50,8 @@ static void panel_deleted(lv_event_t *e)
     panel_t *p = lv_event_get_user_data(e);
     if (p != NULL && p->anim != NULL)
         lv_timer_delete(p->anim);
+    if (p != NULL && p->plot_timer != NULL)
+        lv_timer_delete(p->plot_timer);
     lv_free(p);
 }
 static panel_t *panel_of(lv_obj_t *home)
@@ -193,6 +199,140 @@ static void show_contacts(panel_t *p, const meshcore_model_t *m)
         LV_LOG_WARN("SITREP contacts refused");
 }
 
+/* "2,3 KM", "850 M", "23 KM". */
+static void distance_text(double m, char *out, size_t size)
+{
+    if (m < 1000.0)
+        snprintf(out, size, "%ld M", lrint(m / 10.0) * 10L);
+    else if (m < 10000.0) {
+        long d = lrint(m / 100.0);
+        snprintf(out, size, "%ld,%ld KM", d / 10L, d % 10L);
+    } else
+        snprintf(out, size, "%ld KM", lrint(m / 1000.0));
+}
+
+void meshcore_home_plot(const meshcore_model_t *m, const meshcore_map_position_t *own, meshcore_radar_plot_t *plots,
+                        size_t *count, char range[16], char note[MESHCORE_RADAR_NOTE_SIZE])
+{
+    static const uint32_t steps[] = {500U, 1000U, 2000U, 5000U, 10000U, 20000U, 50000U, 100000U, 200000U, 500000U};
+    *count = 0;
+    range[0] = note[0] = '\0';
+    if (m == NULL)
+        return;
+    bool here = own != NULL && (own->source == MESHCORE_MAP_POSITION_GPS || own->source == MESHCORE_MAP_POSITION_FIXED);
+    /* The nodes heard most recently. */
+    size_t pick[MESHCORE_RADAR_MAX_PLOTS], n = 0, nodes = meshcore_model_node_count(m);
+    bool taken[MESHCORE_MODEL_MAX_NODES] = {false};
+    while (n < MESHCORE_RADAR_MAX_PLOTS) {
+        size_t best = nodes;
+        for (size_t i = 0; i < nodes && i < MESHCORE_MODEL_MAX_NODES; ++i)
+            if (!taken[i] && (best == nodes || (int32_t)(meshcore_model_node(m, i)->last_heard_ms -
+                                                         meshcore_model_node(m, best)->last_heard_ms) > 0))
+                best = i;
+        if (best == nodes)
+            break;
+        taken[best] = true;
+        pick[n++] = best;
+    }
+    /* Distances and bearings, and the range that holds the farthest. */
+    double dist[MESHCORE_RADAR_MAX_PLOTS], bear[MESHCORE_RADAR_MAX_PLOTS], farthest = 0.0;
+    bool located[MESHCORE_RADAR_MAX_PLOTS];
+    size_t unknown = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const meshcore_node_t *node = meshcore_model_node(m, pick[i]);
+        meshcore_geo_point_t at = {node->latitude_e6 / 1e6, node->longitude_e6 / 1e6};
+        located[i] = here && node->has_location && meshcore_geo_distance(own->point, at, &dist[i], &bear[i]) &&
+                     dist[i] <= steps[sizeof(steps) / sizeof(steps[0]) - 1];
+        if (located[i] && dist[i] > farthest)
+            farthest = dist[i];
+        unknown += !located[i];
+    }
+    /* The range holds three quarters of the located nodes (one far relay
+     * would squeeze all the others into the centre); the farther ones sit
+     * on the edge, their distance on their tag. */
+    double sorted[MESHCORE_RADAR_MAX_PLOTS];
+    size_t located_n = 0;
+    for (size_t i = 0; i < n; ++i)
+        if (located[i]) {
+            size_t j = located_n++;
+            while (j > 0 && sorted[j - 1] > dist[i]) {
+                sorted[j] = sorted[j - 1];
+                --j;
+            }
+            sorted[j] = dist[i];
+        }
+    if (located_n > 0)
+        farthest = sorted[(located_n * 3 + 3) / 4 - 1];
+    uint32_t r = steps[0];
+    for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]) && farthest * 1.1 > r; ++i)
+        r = steps[i];
+    if (n - unknown > 0) {
+        if (r < 1000U)
+            snprintf(range, 16, "%u M", (unsigned)r);
+        else
+            snprintf(range, 16, "%u KM", (unsigned)(r / 1000U));
+    }
+    size_t k = 0;
+    for (size_t i = 0; i < n; ++i) {
+        meshcore_radar_plot_t *pl = &plots[i];
+        memset(pl, 0, sizeof(*pl));
+        meshcore_radar_contact_t tag;
+        meshcore_home_radar_contact(meshcore_model_node(m, pick[i]), &tag);
+        snprintf(pl->name, sizeof(pl->name), "%s", tag.name);
+        double angle, frac;
+        if (located[i]) {
+            angle = bear[i];
+            frac = dist[i] / r;
+            char d[24];
+            distance_text(dist[i], d, sizeof(d));
+            snprintf(pl->detail, sizeof(pl->detail), "%s • %03ld°", d, lrint(bear[i]) % 360L);
+            pl->located = true;
+        } else { /* on the edge, spread from the lower left */
+            angle = 210.0 + 360.0 * (double)k++ / (double)unknown;
+            frac = 1.0;
+            snprintf(pl->detail, sizeof(pl->detail), "%s", here ? "POS. INCONNUE" : "POSITION ?");
+        }
+        if (frac > 1.0)
+            frac = 1.0;
+        /* North up, x east, y down; steps of 5/1000 so GPS jitter does not redraw. */
+        double rad = angle * 3.14159265358979323846 / 180.0;
+        pl->x = (int16_t)(lrint(sin(rad) * frac * 200.0) * 5L);
+        pl->y = (int16_t)(lrint(-cos(rad) * frac * 200.0) * 5L);
+    }
+    *count = n;
+    if (n == 0)
+        snprintf(note, MESHCORE_RADAR_NOTE_SIZE, "AUCUN NŒUD ENTENDU");
+    else if (!here)
+        snprintf(note, MESHCORE_RADAR_NOTE_SIZE, "POSITION DE LA TAB5 INCONNUE (GPS OU FIXE)");
+    else if (unknown == n)
+        snprintf(note, MESHCORE_RADAR_NOTE_SIZE, "AUCUN NŒUD N'ANNONCE SA POSITION");
+}
+
+static void plot_refresh(panel_t *p)
+{
+    if (p->radar == NULL)
+        return;
+    if (p->model == NULL) {
+        meshcore_radar_set_plot(p->radar, false, NULL, 0, NULL, NULL);
+        return;
+    }
+    meshcore_map_position_t own;
+    meshcore_map_position(&own);
+    meshcore_radar_plot_t plots[MESHCORE_RADAR_MAX_PLOTS];
+    size_t count;
+    char range[16], note[MESHCORE_RADAR_NOTE_SIZE];
+    meshcore_home_plot(p->model, &own, plots, &count, range, note);
+    if (!meshcore_radar_set_plot(p->radar, true, plots, count, range, note))
+        LV_LOG_WARN("radar plot refused");
+}
+
+static void plot_tick(lv_timer_t *t)
+{
+    panel_t *p = lv_timer_get_user_data(t);
+    if (p->radar != NULL && lv_obj_is_visible(p->radar))
+        plot_refresh(p);
+}
+
 /* The ANNONCER shortcut lit while an advert is on air or shown as such. */
 static void style_shortcut(panel_t *p, bool busy)
 {
@@ -201,7 +341,7 @@ static void style_shortcut(panel_t *p, bool busy)
     p->shortcut_busy = busy;
     lv_obj_set_style_border_color(p->advertise, lv_color_hex(busy ? 0xE2CCFF : 0x9A6BE8), 0);
     lv_obj_set_style_bg_color(p->advertise, lv_color_hex(busy ? 0x2C1A4C : 0x1B1230), 0);
-    lv_label_set_text(lv_obj_get_child(p->advertise, 0), p->compact ? LV_SYMBOL_WIFI
+    lv_label_set_text(lv_obj_get_child(p->advertise, 0), p->compact || p->narrow ? LV_SYMBOL_WIFI
                                                          : busy      ? LV_SYMBOL_WIFI " EN COURS…"
                                                                      : LV_SYMBOL_WIFI " ANNONCER");
 }
@@ -344,7 +484,7 @@ void meshcore_home_update(lv_obj_t *home, const meshcore_model_t *model)
         return;
     char texts[ROWS][MESHCORE_HOME_TEXT_SIZE];
     meshcore_home_network_texts(model, texts);
-    if (p->compact) { /* narrow row: the age only, without the advert scope */
+    if (p->compact || p->narrow) { /* narrow row: the age only, without the advert scope */
         char *scope = strstr(texts[ROWS - 1U], " · ");
         if (scope != NULL)
             *scope = '\0';
@@ -372,6 +512,7 @@ void meshcore_home_update(lv_obj_t *home, const meshcore_model_t *model)
         show_contacts(p, model);
     p->discovery_shown = found;
     p->shown = state;
+    plot_refresh(p);
     style_shortcut(p, busy || p->animating);
     lv_obj_set_state(p->advertise, LV_STATE_DISABLED, /* on air: only with the module connected */
                      model == NULL || p->model == NULL || meshcore_model_link(model) != MESHCORE_LINK_CONNECTED);
@@ -385,6 +526,8 @@ bool meshcore_home_bind_model(lv_obj_t *home, meshcore_model_t *model)
     if (model != p->model)
         meshcore_radar_set_contacts(p->radar, NULL, 0); /* another network: no old contacts */
     p->model = model;
+    if (model == NULL)
+        plot_refresh(p); /* back to the illustrative scope */
     meshcore_home_update(home, model);
     return true;
 }
@@ -478,6 +621,10 @@ lv_obj_t *meshcore_home_create(lv_obj_t *parent)
     lv_obj_set_hidden(demo, true);
     static const char *const names[ROWS] = {"NŒUDS ENTENDUS · 1 H", "DERNIER SIGNAL", "MESSAGES NON LUS",
                                             "DERNIÈRE ANNONCE"};
+    /* Under 1200 px (interface scale, 0.9.0): short names, room for the values. */
+    static const char *const short_names[ROWS] = {"NŒUDS · 1 H", "SIGNAL", "NON LUS", "ANNONCE"};
+    lv_display_t *shown_on = lv_obj_get_display(home);
+    bool short_rows = !compact && shown_on != NULL && lv_display_get_horizontal_resolution(shown_on) < 1200;
     for (unsigned int i = 0; i < ROWS; ++i) {
         lv_obj_t *row = meshcore_ui_panel(stack);
         if (!row)
@@ -486,7 +633,7 @@ lv_obj_t *meshcore_home_create(lv_obj_t *parent)
         lv_obj_set_style_border_side(row, LV_BORDER_SIDE_BOTTOM, 0);
         lv_obj_set_style_border_width(row, 1, 0);
         lv_obj_set_style_border_color(row, lv_color_hex(0x302536), 0);
-        lv_obj_t *name = text(row, names[i], 0xB0A4BD);
+        lv_obj_t *name = text(row, short_rows ? short_names[i] : names[i], 0xB0A4BD);
         /* The last advert row holds the value and the ANNONCER shortcut. */
         lv_obj_t *holder = i == ROWS - 1U ? meshcore_ui_panel(row) : row;
         lv_obj_t *val = holder ? text(holder, "—", 0xDECAFF) : NULL;
@@ -522,7 +669,10 @@ lv_obj_t *meshcore_home_create(lv_obj_t *parent)
         lv_obj_set_style_bg_color(button, lv_color_hex(0x5B31A8), LV_STATE_PRESSED);
         lv_obj_set_style_opa(button, 110, LV_STATE_DISABLED);
         /* Compact layout: the antenna icon alone, the word does not fit. */
-        lv_label_set_text(label, compact ? LV_SYMBOL_WIFI : LV_SYMBOL_WIFI " ANNONCER");
+        lv_display_t *d = lv_obj_get_display(home);
+        bool narrow = !compact && d != NULL && lv_display_get_horizontal_resolution(d) < 1200;
+        lv_label_set_text(label, compact || narrow ? LV_SYMBOL_WIFI : LV_SYMBOL_WIFI " ANNONCER");
+        panel->narrow = narrow;
         lv_obj_set_style_text_font(label, meshcore_typography_status(), 0);
         lv_obj_set_style_text_color(label, lv_color_hex(0xE2CCFF), 0);
         lv_obj_center(label);
@@ -532,6 +682,8 @@ lv_obj_t *meshcore_home_create(lv_obj_t *parent)
         panel->discovery_shown = MESHCORE_ACTION_IDLE;
         panel->radar = radar;
         panel->compact = compact;
+        if ((panel->plot_timer = lv_timer_create(plot_tick, MESHCORE_HOME_PLOT_EVERY_MS, panel)) == NULL)
+            goto fail;
         lv_obj_set_state(button, LV_STATE_DISABLED, true);
     }
     lv_obj_update_layout(home);

@@ -22,7 +22,7 @@ static void check_layout(int32_t width, int32_t height)
     for (unsigned int i = 0; i < 50; ++i) {
         lv_obj_t *home = meshcore_home_create(parent);
         CHECK(home);
-        CHECK(timer_count() == timers + 2);
+        CHECK(timer_count() == timers + 3); /* radar, ANNONCER, radar plot (0.9.0) */
         lv_obj_t *title = find_text(home, "ACCUEIL");
         CHECK(title);
         CHECK(lv_obj_get_style_text_font(title, 0) == meshcore_typography_hero(width < 640));
@@ -35,8 +35,22 @@ static void check_layout(int32_t width, int32_t height)
             CHECK(find_text(home, "FRÉQUENCE") && find_text(home, "SF") && find_text(home, "CR") && find_text(home, "BW"));
             CHECK(!find_text(home, "OPERATING FREQUENCY"));
         }
-        CHECK(find_text(home, "RÉSEAU") && find_text(home, "NŒUDS ENTENDUS · 1 H") && find_text(home, "DERNIER SIGNAL"));
-        CHECK(find_text(home, "MESSAGES NON LUS") && find_text(home, "DERNIÈRE ANNONCE") && !find_text(home, "LoRa / MESH"));
+        if (width < 640 || width >= 1200) {
+            CHECK(find_text(home, "RÉSEAU") && find_text(home, "NŒUDS ENTENDUS · 1 H") && find_text(home, "DERNIER SIGNAL"));
+            CHECK(find_text(home, "MESSAGES NON LUS") && find_text(home, "DERNIÈRE ANNONCE") && !find_text(home, "LoRa / MESH"));
+        } else { /* interface scale (0.9.0): short names, and none over its value */
+            static const char *const short_rows[] = {"NŒUDS · 1 H", "SIGNAL", "NON LUS", "ANNONCE"};
+            lv_obj_update_layout(home);
+            for (size_t r = 0; r < 4; ++r) {
+                lv_obj_t *name = find_text(home, short_rows[r]);
+                CHECK(name != NULL);
+                lv_obj_t *row = lv_obj_get_parent(name);
+                lv_area_t na, va;
+                lv_obj_get_coords(lv_obj_get_child(row, 0), &na);
+                lv_obj_get_coords(lv_obj_get_child(row, 1), &va);
+                CHECK(na.x2 < va.x1);
+            }
+        }
         lv_obj_t *radar = meshcore_home_get_radar(home);
         CHECK(radar);
         meshcore_radar_snapshot_t r;
@@ -184,6 +198,65 @@ static void check_network(void)
     lv_display_delete(display);
 }
 
+/* The radar at real positions (0.9.0). */
+static void check_plot(void)
+{
+    static meshcore_model_t m;
+    meshcore_model_init(&m);
+    meshcore_radar_plot_t plots[MESHCORE_RADAR_MAX_PLOTS];
+    size_t count = 99;
+    char range[16], note[MESHCORE_RADAR_NOTE_SIZE];
+    meshcore_home_plot(&m, NULL, plots, &count, range, note);
+    CHECK(count == 0 && range[0] == '\0' && strcmp(note, "AUCUN NŒUD ENTENDU") == 0);
+    /* North 3 km, east 1.2 km, one without position. */
+    meshcore_node_t north = {.key = {1}, .name = "Relais toit", .type = MESHCORE_NODE_REPEATER, .last_heard_ms = 300,
+                             .latitude_e6 = 44527000, .longitude_e6 = 165000, .has_location = true};
+    meshcore_node_t east = {.key = {2}, .name = "Ana", .type = MESHCORE_NODE_CHAT, .last_heard_ms = 200,
+                            .latitude_e6 = 44500000, .longitude_e6 = 180100, .has_location = true};
+    meshcore_node_t blind = {.key = {3}, .name = "Bob", .type = MESHCORE_NODE_CHAT, .last_heard_ms = 100};
+    CHECK(meshcore_model_heard_node(&m, &north) && meshcore_model_heard_node(&m, &east) &&
+          meshcore_model_heard_node(&m, &blind));
+    meshcore_map_position_t own = {.source = MESHCORE_MAP_POSITION_GPS, .point = {44.5, 0.165}};
+    meshcore_home_plot(&m, &own, plots, &count, range, note);
+    CHECK(count == 3 && strcmp(range, "5 KM") == 0 && note[0] == '\0'); /* 3 km x 1.1 fits 5 km */
+    /* Most recent first; north is up (y < 0), east is right (x > 0). */
+    CHECK(strcmp(plots[0].name, "RELAIS TOIT") == 0 && plots[0].located && LV_ABS(plots[0].x) <= 5 &&
+          plots[0].y < -590 && plots[0].y > -610 && strcmp(plots[0].detail, "3,0 KM • 000°") == 0);
+    CHECK(strcmp(plots[1].name, "ANA") == 0 && plots[1].located && plots[1].x > 230 && plots[1].x < 250 &&
+          LV_ABS(plots[1].y) <= 5 && strcmp(plots[1].detail, "1,2 KM • 090°") == 0);
+    CHECK(!plots[2].located && plots[2].x * plots[2].x + plots[2].y * plots[2].y > 990 * 990 &&
+          strcmp(plots[2].detail, "POS. INCONNUE") == 0);
+    for (size_t i = 0; i < count; ++i)
+        CHECK(plots[i].x % 5 == 0 && plots[i].y % 5 == 0); /* GPS jitter: no redraw */
+    /* A pointed spot on the map is not the Tab5's position. */
+    own.source = MESHCORE_MAP_POSITION_POINTED;
+    meshcore_home_plot(&m, &own, plots, &count, range, note);
+    CHECK(count == 3 && range[0] == '\0' && !plots[0].located && strcmp(plots[0].detail, "POSITION ?") == 0 &&
+          strcmp(note, "POSITION DE LA TAB5 INCONNUE (GPS OU FIXE)") == 0);
+    /* Close: 500 m range, metres. */
+    own.source = MESHCORE_MAP_POSITION_FIXED;
+    own.point.latitude = 44.5240; /* 330 m south of the roof */
+    meshcore_home_plot(&m, &own, plots, &count, range, note);
+    CHECK(strcmp(plots[0].detail, "330 M • 000°") == 0);
+    /* The radar takes it, and refuses nonsense. */
+    lv_display_t *d = lv_display_create(1280, 720);
+    lv_obj_t *radar = meshcore_radar_create(lv_display_get_screen_active(d));
+    CHECK(radar && meshcore_radar_set_plot(radar, true, plots, count, range, note));
+    meshcore_radar_plot_snapshot_t ps;
+    meshcore_radar_plot_t back[MESHCORE_RADAR_MAX_PLOTS];
+    CHECK(meshcore_radar_plot_snapshot(radar, &ps, back) && ps.on && ps.count == 3 && ps.located == 2 &&
+          strcmp(ps.range, range) == 0 && memcmp(back, plots, 3 * sizeof(*plots)) == 0);
+    meshcore_radar_plot_t far = plots[0];
+    far.x = 1000;
+    far.y = 1000;
+    CHECK(!meshcore_radar_set_plot(radar, true, &far, 1, "", ""));
+    CHECK(!meshcore_radar_set_plot(radar, true, plots, MESHCORE_RADAR_MAX_PLOTS + 1, "", ""));
+    CHECK(meshcore_radar_set_plot(radar, false, NULL, 0, NULL, NULL) && meshcore_radar_plot_snapshot(radar, &ps, NULL) &&
+          !ps.on && ps.count == 0);
+    lv_obj_delete(radar);
+    lv_display_delete(d);
+}
+
 int main(void)
 {
     lv_init();
@@ -192,7 +265,9 @@ int main(void)
     unsigned int timers = timer_count();
     check_layout(1280, 720);
     check_layout(320, 480);
+    check_layout(1024, 576); /* interface scale 125 % (0.9.0) */
     check_network();
+    check_plot();
     CHECK(timer_count() == timers);
     lv_deinit();
     puts("Vector dashboard: composition, typography, responsive bounds and lifetime passed");

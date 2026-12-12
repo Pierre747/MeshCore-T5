@@ -27,7 +27,7 @@ static void check_navigation(int32_t width, int32_t height)
         CHECK(lv_tabview_get_tab_count(navigation) == 5);
         CHECK(lv_tabview_get_tab_bar_position(navigation) == LV_DIR_LEFT);
         CHECK(lv_tabview_get_tab_active(navigation) == MESHCORE_TAB_HOME);
-        CHECK(timer_count() == timers + 18); /* + Navigation: automatic MeshCore actions; + Carte: tiles picked up from the worker; + Messages: deferred "mark as read", channel added, QR scanner; + Contacts: animations, QR scanner; + Options: tiles, Bluetooth, tools, update */
+        CHECK(timer_count() == timers + 19); /* + Accueil: radar plot (0.9.0); */ /* + Navigation: automatic MeshCore actions; + Carte: tiles picked up from the worker; + Messages: deferred "mark as read", channel added, QR scanner; + Contacts: animations, QR scanner; + Options: tiles, Bluetooth, tools, update */
         CHECK(!meshcore_navigation_select(navigation, MESHCORE_TAB_COUNT));
         CHECK(lv_tabview_get_tab_active(navigation) == MESHCORE_TAB_HOME);
         lv_obj_t * content = lv_tabview_get_content(navigation);
@@ -44,9 +44,10 @@ static void check_navigation(int32_t width, int32_t height)
             /* Landscape: visible names on large tiles; compact: icons only. */
             CHECK(lv_obj_is_hidden(label) == (width < 640));
             if(width >= 640) {
-                CHECK(lv_obj_get_width(button) >= 98 && lv_obj_get_height(button) >= 78);
+                /* 480-576 lines (interface scale, 0.9.0): shorter tiles. */
+                CHECK(lv_obj_get_width(button) >= 98 && lv_obj_get_height(button) >= (height < 640 ? 58 : 78));
                 check_inside(label, button);
-                CHECK(lv_obj_get_style_text_font(label, 0) == meshcore_typography_navigation(1280));
+                CHECK(lv_obj_get_style_text_font(label, 0) == meshcore_typography_navigation(height < 640 ? 320 : 1280));
             }
         }
         lv_obj_t * home = meshcore_navigation_get_home(navigation);
@@ -200,6 +201,7 @@ int main(void)
     unsigned int timers = timer_count();
     check_navigation(1280, 720);
     check_navigation(320, 480);
+    check_navigation(1024, 576); /* interface scale 125 % (0.9.0) */
     check_deferred();
     CHECK(timer_count() == timers);
     lv_deinit();

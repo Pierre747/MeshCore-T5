@@ -19,6 +19,7 @@
 #include "ui/meshcore_keyboard.h"
 #include "ui/meshcore_mesh_settings.h"
 #include "ui/meshcore_navigation.h"
+#include "ui/meshcore_notify.h"
 #include "ui/meshcore_overlay.h"
 #include "ui/meshcore_settings.h"
 #include "ui/meshcore_statusbar.h"
@@ -504,6 +505,14 @@ static void test_display(bool compact)
     CHECK(!p->screensaver && !shown(d.off_more));
     flip(d.saver);
     CHECK(p->screensaver && shown(d.off_more));
+    /* Interface agrandie (0.9.0): stored for the next start, said so. */
+    CHECK(meshcore_device_settings_snapshot(holder, &d) && shown(d.scale) && !lv_obj_has_state(d.scale, LV_STATE_CHECKED));
+    CHECK(strstr(d.scale_note, "au redémarrage") != NULL);
+    flip(d.scale);
+    CHECK(p->ui_scale == 125 && meshcore_device_settings_snapshot(holder, &d) &&
+          strcmp(d.scale_note, "Redémarre la Tab5 pour appliquer ce réglage.") == 0);
+    flip(d.scale);
+    CHECK(p->ui_scale == 100);
 
     /* Saved on the card, read back. */
     char path[256];
@@ -928,8 +937,14 @@ static void test_update(void)
     meshcore_device_settings_snapshot_t u;
     CHECK(meshcore_device_settings_snapshot(holder, &u) && strcmp(u.update_status, "Dernière vérification : jamais.") == 0);
     CHECK(find_text(holder, "Version installée : CORE5 " MESHCORE_CORE5_VERSION) != NULL);
-    /* RECHERCHER shown again (0.8.1); the automatic check, not built yet, hidden. */
-    CHECK(shown(u.check) && shown(u.beta) && !shown(u.auto_check));
+    /* RECHERCHER (0.8.1) and the automatic check (0.9.0), off here so the
+     * manual checks below do not meet it. */
+    CHECK(shown(u.check) && shown(u.beta) && shown(u.auto_check));
+    {
+        meshcore_prefs_t off = *meshcore_device_prefs();
+        off.update_check = false;
+        meshcore_device_set_prefs(&off);
+    }
     /* No Internet: said at once, with the reason (no Wi-Fi here). */
     meshcore_map_set_network(false);
     click(u.check);
@@ -980,6 +995,42 @@ static void test_update(void)
     p = *meshcore_device_prefs();
     p.update_beta = false;
     meshcore_device_set_prefs(&p);
+
+    /* Automatic (0.9.0): with Internet, past the first minute, it checks by
+     * itself; a newer version gets a banner, once; a tap opens À propos. */
+    lv_obj_t *notify = meshcore_navigation_get_notify(nav);
+    meshcore_notify_hide(notify);
+    meshcore_update_settings_auto_reset();
+    flip(u.auto_check);
+    CHECK(meshcore_device_prefs()->update_check);
+    meshcore_map_set_network(true);
+    meshcore_notify_snapshot_t ns;
+    for (int i = 0; i < 200 && !(meshcore_notify_snapshot(notify, &ns) && ns.visible); ++i) {
+        usleep(5000);
+        run(150);
+    }
+    CHECK(meshcore_notify_snapshot(notify, &ns) && ns.visible && ns.update && !ns.contact);
+    CHECK(strcmp(ns.title, "Nouvelle version disponible • CORE5 v99.0.0") == 0);
+    wait_check(holder, &u);
+    CHECK(strstr(u.update_status, "Nouvelle version disponible : v99.0.0") == u.update_status);
+    CHECK(meshcore_navigation_select(nav, MESHCORE_TAB_HOME));
+    lv_obj_send_event(meshcore_navigation_get_notify(nav), LV_EVENT_CLICKED, NULL);
+    CHECK(lv_tabview_get_tab_active(nav) == MESHCORE_TAB_SETTINGS &&
+          meshcore_settings_opened(settings) == MESHCORE_OPTIONS_ABOUT);
+    CHECK(meshcore_notify_snapshot(notify, &ns) && !ns.visible);
+    /* Not again before a day; nothing in Ne pas déranger. */
+    run(5000);
+    CHECK(meshcore_notify_snapshot(notify, &ns) && !ns.visible);
+    p = *meshcore_device_prefs();
+    p.dnd = true;
+    meshcore_device_set_prefs(&p);
+    meshcore_notify_show_update(notify, "v99.0.1", false);
+    CHECK(meshcore_notify_snapshot(notify, &ns) && !ns.visible);
+    p.dnd = false;
+    meshcore_device_set_prefs(&p);
+    flip(u.auto_check);
+    CHECK(!meshcore_device_prefs()->update_check);
+    meshcore_map_set_network(false);
 }
 
 static void test_screen(int32_t width, int32_t height)
@@ -1033,6 +1084,7 @@ int main(void)
     meshcore_update_settings_set_transport(&releases); /* Options > Mise à jour: RECHERCHER */
     test_screen(1280, 720);
     test_screen(320, 480);
+    test_screen(1024, 576); /* interface scale 125 % (0.9.0) */
     test_keyboard_redraw();
     test_keyboard_ascii();
     meshcore_update_settings_shutdown();

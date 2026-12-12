@@ -55,6 +55,9 @@ typedef struct {
      * low backlight, then the screen off after screen_off_s more (0 never);
      * without it, asleep is the screen off at once. */
     bool screensaver;
+    /* Interface scale (0.9.0): 100, or 125 % (the Tab5 draws 1024 x 576
+     * and its PPA enlarges it); applied at the next start. */
+    unsigned int ui_scale;
     unsigned int screen_off_s; /* 0, 60, 300, 600, 1800, 3600 */
 } meshcore_prefs_t;
 

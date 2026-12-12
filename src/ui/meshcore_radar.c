@@ -37,6 +37,11 @@ typedef struct {
     } tracks[MESHCORE_RADAR_MAX_TRACKS];
     uint32_t spawn_in_ms;
     uint32_t noise;
+    /* Real plot (0.9.0). */
+    bool plot_on;
+    meshcore_radar_plot_t plots[MESHCORE_RADAR_MAX_PLOTS];
+    size_t plot_count;
+    char range[16], note[MESHCORE_RADAR_NOTE_SIZE];
 } radar_state_t;
 
 static const meshcore_radar_node_t demo_nodes[] = {
@@ -292,6 +297,136 @@ static void draw_tracks(radar_state_t * state, lv_layer_t * layer, const lv_area
     }
 }
 
+static int32_t measured(const char * text, const lv_font_t * font, int32_t letter_space)
+{
+    lv_point_t size;
+    lv_text_get_size(&size, text, font, letter_space, 0, LV_COORD_MAX, LV_TEXT_FLAG_EXPAND);
+    return size.x;
+}
+
+static bool overlaps(const lv_area_t * a, const lv_area_t * b)
+{
+    return a->x1 <= b->x2 && b->x1 <= a->x2 && a->y1 <= b->y2 && b->y1 <= a->y2;
+}
+
+/* Rings labelled with their distance, then each node: located, a filled dot
+ * in a target box; unknown, a hollow ring on the edge. Tags go where they
+ * neither leave the scope's box nor cover another tag (first free of four
+ * places), else they are left out: the dot stays. */
+static void draw_plot(radar_state_t * state, lv_layer_t * layer, const lv_area_t * area, lv_point_t center,
+                      int32_t radius)
+{
+    const lv_font_t * big = meshcore_typography_mono(), * small = meshcore_typography_micro();
+    int32_t big_h = lv_font_get_line_height(big), small_h = lv_font_get_line_height(small);
+    lv_draw_label_dsc_t t;
+    lv_draw_label_dsc_init(&t);
+    { /* north up: "N" over the top of the outer ring */
+        t.font = small;
+        t.color = lv_color_hex(0xE2CCFF);
+        t.opa = state->opacity;
+        t.text = "N";
+        t.align = LV_TEXT_ALIGN_CENTER;
+        lv_area_t a = {center.x - 10, center.y - radius - small_h - 3, center.x + 10, center.y - radius - 4};
+        if(a.y1 < area->y1) lv_area_move(&a, 0, area->y1 - a.y1);
+        lv_draw_label(layer, &t, &a);
+        t.align = LV_TEXT_ALIGN_AUTO;
+    }
+    if(state->range[0]) { /* the outer ring's distance, at its top right */
+        t.font = small;
+        t.color = lv_color_hex(0xB7A3CF);
+        t.opa = state->opacity;
+        t.text = state->range;
+        lv_point_t at = polar(center, radius, -60);
+        int32_t w = text_width(state->range, small);
+        lv_area_t a = {at.x + 6, at.y - small_h, at.x + 6 + w + 8, at.y - 1};
+        if(a.x2 > area->x2 - 2) lv_area_move(&a, area->x2 - 2 - a.x2, 0);
+        lv_draw_label(layer, &t, &a);
+    }
+    if(state->note[0]) { /* under the scope */
+        t.font = small;
+        t.color = lv_color_hex(0xB7A3CF);
+        t.opa = state->opacity;
+        t.text = state->note;
+        t.align = LV_TEXT_ALIGN_CENTER;
+        lv_area_t a = {area->x1 + 4, area->y2 - small_h - 2, area->x2 - 4, area->y2 - 2};
+        lv_draw_label(layer, &t, &a);
+        t.align = LV_TEXT_ALIGN_AUTO;
+    }
+    /* Tags stay clear of the radar's own header line and of the note. */
+    lv_area_t room = *area;
+    room.y1 += 26;
+    if(state->note[0]) room.y2 -= small_h + 4;
+    area = &room;
+    lv_area_t taken[MESHCORE_RADAR_MAX_PLOTS];
+    size_t used = 0;
+    for(size_t i = 0; i < state->plot_count; ++i) {
+        const meshcore_radar_plot_t * pl = &state->plots[i];
+        lv_point_t p = {center.x + pl->x * radius / 1000, center.y + pl->y * radius / 1000};
+        lv_opa_t opa = (lv_opa_t)((uint32_t)(pl->located ? 255 : 150) * state->opacity / 255U);
+        lv_draw_rect_dsc_t d;
+        lv_draw_rect_dsc_init(&d);
+        d.radius = LV_RADIUS_CIRCLE;
+        if(pl->located) {
+            d.bg_color = lv_color_hex(0xE2CCFF);
+            d.bg_opa = (lv_opa_t)(opa / 5U);
+            lv_area_t halo = {p.x - 7, p.y - 7, p.x + 7, p.y + 7};
+            lv_draw_rect(layer, &d, &halo);
+            d.bg_opa = opa;
+            lv_area_t core = {p.x - 3, p.y - 3, p.x + 3, p.y + 3};
+            lv_draw_rect(layer, &d, &core);
+        }
+        else {
+            d.bg_opa = LV_OPA_TRANSP;
+            d.border_color = lv_color_hex(0xB7A3CF);
+            d.border_opa = opa;
+            d.border_width = 1;
+            lv_area_t ring = {p.x - 4, p.y - 4, p.x + 4, p.y + 4};
+            lv_draw_rect(layer, &d, &ring);
+        }
+        int32_t w = LV_MAX(measured(pl->name, big, 1), measured(pl->detail, small, 0)) + 4;
+        int32_t h = big_h + small_h;
+        static const int8_t dirs[4][2] = {{1, -1}, {1, 1}, {-1, -1}, {-1, 1}};
+        for(int k = 0; k < 4; ++k) {
+            int32_t dx = dirs[k][0], dy = dirs[k][1];
+            lv_point_t elbow = {p.x + dx * 14, p.y + dy * 14};
+            int32_t tx = dx > 0 ? elbow.x + 8 : elbow.x - 8 - w;
+            int32_t ty = dy < 0 ? elbow.y - h + small_h / 2 : elbow.y - small_h / 2;
+            lv_area_t box = {tx, ty, tx + w, ty + h - 1};
+            if(box.x1 < area->x1 + 2 || box.x2 > area->x2 - 2 || box.y1 < area->y1 + 2 || box.y2 > area->y2 - 2) continue;
+            bool clear = true;
+            for(size_t j = 0; j < used && clear; ++j) clear = !overlaps(&box, &taken[j]);
+            if(!clear) continue;
+            taken[used++] = box;
+            lv_draw_line_dsc_t l;
+            lv_draw_line_dsc_init(&l);
+            l.color = lv_color_hex(0x9A6BE8);
+            l.opa = opa;
+            l.width = 1;
+            l.p1.x = p.x + dx * 5; l.p1.y = p.y + dy * 5;
+            l.p2.x = elbow.x; l.p2.y = elbow.y;
+            lv_draw_line(layer, &l);
+            l.p1 = l.p2;
+            l.p2.x = elbow.x + dx * 6;
+            lv_draw_line(layer, &l);
+            t.font = big;
+            t.color = lv_color_hex(pl->located ? 0xEFE6FF : 0xC9BDE0);
+            t.opa = opa;
+            t.text = pl->name;
+            t.letter_space = 1;
+            t.flag = LV_TEXT_FLAG_EXPAND; /* one line each, never wrapped over the other */
+            lv_area_t a1 = {box.x1, box.y1, box.x2, box.y1 + big_h - 1};
+            lv_draw_label(layer, &t, &a1);
+            t.font = small;
+            t.color = lv_color_hex(0xB7A3CF);
+            t.letter_space = 0;
+            t.text = pl->detail;
+            lv_area_t a2 = {box.x1, box.y1 + big_h, box.x2, box.y2};
+            lv_draw_label(layer, &t, &a2);
+            break;
+        }
+    }
+}
+
 static void draw_radar(lv_obj_t * object, radar_state_t * state, lv_layer_t * layer)
 {
     lv_area_t area;
@@ -330,6 +465,11 @@ static void draw_radar(lv_obj_t * object, radar_state_t * state, lv_layer_t * la
     if(!meshcore_motion_animated()) {
         /* Without animations (the Tab5): a still scope, no sweep, the nodes
          * as plain dots; nothing to redraw until they change. */
+        if(state->plot_on) {
+            dot(layer, state, center, 2, 100);
+            draw_plot(state, layer, &area, center, radius);
+            return;
+        }
         for(size_t i = 0; i < state->count; ++i) {
             lv_point_t point = {center.x + state->nodes[i].x * radius / 1000,
                                 center.y + state->nodes[i].y * radius / 1000};
@@ -354,7 +494,7 @@ static void draw_radar(lv_obj_t * object, radar_state_t * state, lv_layer_t * la
     }
     line(layer, state, center, polar(center, radius - 2, angle), 28, 5);
     line(layer, state, center, polar(center, radius - 2, angle), 245, 2);
-    for(size_t i = 0; i < state->count; ++i) {
+    for(size_t i = 0; i < (state->plot_on ? 0U : state->count); ++i) {
         lv_point_t point = {center.x + state->nodes[i].x * radius / 1000,
                             center.y + state->nodes[i].y * radius / 1000};
         meshcore_radar_echo_snapshot_t echo;
@@ -381,7 +521,8 @@ static void draw_radar(lv_obj_t * object, radar_state_t * state, lv_layer_t * la
         dot(layer, state, point, echo.active ? 3 : 2, echo.brightness);
     }
     dot(layer, state, center, 2, 100);
-    draw_tracks(state, layer, &area, center, radius);
+    if(state->plot_on) draw_plot(state, layer, &area, center, radius);
+    else draw_tracks(state, layer, &area, center, radius);
 }
 
 static void tick(lv_timer_t * timer)
@@ -629,4 +770,51 @@ void meshcore_radar_set_opacity(lv_obj_t * radar,lv_opa_t opacity)
     if(!radar) return;
     radar_state_t * s=lv_obj_get_user_data(radar);if(!s || s->opacity==opacity) return;
     s->opacity=opacity;lv_obj_invalidate(radar);
+}
+
+bool meshcore_radar_set_plot(lv_obj_t * object, bool on, const meshcore_radar_plot_t * plots, size_t count,
+                             const char * range, const char * note)
+{
+    if(object == NULL || count > MESHCORE_RADAR_MAX_PLOTS || (count != 0 && plots == NULL)) return false;
+    radar_state_t * state = lv_obj_get_user_data(object);
+    if(state == NULL) return false;
+    if(range == NULL) range = "";
+    if(note == NULL) note = "";
+    if(strlen(range) >= sizeof(state->range) || strlen(note) >= sizeof(state->note) || !utf8_valid(note)) return false;
+    for(size_t i = 0; i < count; ++i) {
+        int32_t x = plots[i].x, y = plots[i].y;
+        if(x * x + y * y > 1000 * 1000 + 2000 || strnlen(plots[i].name, MESHCORE_RADAR_NAME_SIZE) == MESHCORE_RADAR_NAME_SIZE ||
+           strnlen(plots[i].detail, MESHCORE_RADAR_DETAIL_SIZE) == MESHCORE_RADAR_DETAIL_SIZE || !utf8_valid(plots[i].name) ||
+           !utf8_valid(plots[i].detail)) {
+            LV_LOG_WARN("Invalid radar plot");
+            return false;
+        }
+    }
+    if(!on) count = 0;
+    bool same = state->plot_on == on && state->plot_count == count && strcmp(state->range, range) == 0 &&
+                strcmp(state->note, note) == 0 && (count == 0 || memcmp(state->plots, plots, count * sizeof(*plots)) == 0);
+    if(same) return true; /* no redraw: the still scope stays as it is */
+    state->plot_on = on;
+    state->plot_count = count;
+    lv_memzero(state->plots, sizeof(state->plots));
+    if(count != 0) lv_memcpy(state->plots, plots, count * sizeof(*plots));
+    lv_strlcpy(state->range, range, sizeof(state->range));
+    lv_strlcpy(state->note, note, sizeof(state->note));
+    lv_obj_invalidate(object);
+    return true;
+}
+
+bool meshcore_radar_plot_snapshot(lv_obj_t * object, meshcore_radar_plot_snapshot_t * output, meshcore_radar_plot_t * plots)
+{
+    if(object == NULL || output == NULL) return false;
+    radar_state_t * state = lv_obj_get_user_data(object);
+    if(state == NULL) return false;
+    lv_memzero(output, sizeof(*output));
+    output->on = state->plot_on;
+    output->count = state->plot_count;
+    for(size_t i = 0; i < state->plot_count; ++i) output->located += state->plots[i].located;
+    lv_strlcpy(output->range, state->range, sizeof(output->range));
+    lv_strlcpy(output->note, state->note, sizeof(output->note));
+    if(plots != NULL && state->plot_count != 0) lv_memcpy(plots, state->plots, state->plot_count * sizeof(*plots));
+    return true;
 }

@@ -21,6 +21,7 @@
 #include "app/meshcore_keys_file.h"
 #include "tab5_romlog.h"
 #include "tab5_camera.h"
+#include "tab5_audio.h"
 #include "app/meshcore_keys.h"
 #include "app/meshcore_logbook.h"
 #include "app/meshcore_model.h"
@@ -228,6 +229,28 @@ static void clock_tick(lv_timer_t *t)
 
 static void backlight(unsigned int percent) { tab5_board_backlight(percent); }
 
+/* Interface scale (Options > Écran, 0.9.0), read before the display is
+ * made: it decides the size LVGL draws at. 100 without a card. */
+static unsigned int saved_ui_scale(bool card)
+{
+    meshcore_prefs_t p;
+    meshcore_prefs_defaults(&p);
+    if (!card)
+        return p.ui_scale;
+    char *text = malloc(2048); /* for a moment: no static in the scarce internal RAM */
+    FILE *f = text != NULL ? fopen(SD_MOUNT "/core5/config/prefs.txt", "r") : NULL;
+    if (f != NULL) {
+        size_t n = fread(text, 1, 2047, f);
+        fclose(f);
+        text[n] = '\0';
+        meshcore_prefs_read(&p, text);
+    }
+    free(text);
+    return p.ui_scale;
+}
+
+static bool play_sound(meshcore_sound_t sound, unsigned int volume) { return tab5_audio_play(sound, volume); }
+
 /* Free space on the microSD (FAT has no statvfs here). */
 static uint64_t card_free(const char *path)
 {
@@ -351,9 +374,10 @@ void app_main(void)
     lv_tick_set_cb(uptime_ms);
     lv_log_register_print_cb(log_line);
     meshcore_logbook_set_clock(uptime_ms);
-    lv_display_t *display = tab5_display_start(panel, touch);
+    lv_display_t *display = tab5_display_start(panel, touch, saved_ui_scale(card));
     if (display == NULL)
         halt("LVGL: no memory for the display");
+    meshcore_device_set_ui_scale(lv_display_get_horizontal_resolution(display) < 1280 ? 125U : 100U);
 
     /* microSD: Options (core5/config/prefs.txt), backups, logs, map tiles. */
     if (card)
@@ -361,6 +385,9 @@ void app_main(void)
     meshcore_map_set_storage(card ? SD_MOUNT : NULL);
     meshcore_device_set_storage(card ? SD_MOUNT : NULL);
     meshcore_device_set_backlight_hook(backlight); /* before attach: no black veil */
+    /* Speaker (0.9.0): notification chimes; without it, silent banners. */
+    if (tab5_audio_init() == ESP_OK)
+        meshcore_device_set_sound_hook(play_sound);
     meshcore_device_attach(display);
 
     /* Map API keys: on the microSD, sealed with this chip's key

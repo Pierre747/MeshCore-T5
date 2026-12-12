@@ -4,6 +4,7 @@
 #include "lvgl/lvgl.h"
 #include "app/meshcore_model.h"
 #include "meshcore_radar.h"
+#include "meshcore_map.h"
 
 #define MESHCORE_HOME_TEXT_SIZE 64U
 
@@ -32,4 +33,12 @@ void meshcore_home_radar_contact(const meshcore_node_t *node, meshcore_radar_con
 void meshcore_home_network_texts(const meshcore_model_t *model, char output[4][MESHCORE_HOME_TEXT_SIZE]);
 /* "à l'instant", "il y a 7 min", "il y a 3 h", "il y a 2 j". */
 void meshcore_home_format_age(uint32_t age_ms, char output[MESHCORE_HOME_TEXT_SIZE]);
+/* The radar at real positions (0.9.0): the 12 nodes heard most recently,
+ * each at its bearing and distance from own (GPS or fixed position) when
+ * it announces its position, else on the edge; range: the outer ring
+ * ("500 M" .. "500 KM"), note: what is missing. own NULL or unusable: every
+ * node on the edge. Exposed for tests. */
+#define MESHCORE_HOME_PLOT_EVERY_MS 5000U
+void meshcore_home_plot(const meshcore_model_t *model, const meshcore_map_position_t *own, meshcore_radar_plot_t *plots,
+                        size_t *count, char range[16], char note[MESHCORE_RADAR_NOTE_SIZE]);
 #endif

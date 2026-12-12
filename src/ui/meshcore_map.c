@@ -1536,9 +1536,13 @@ lv_obj_t *meshcore_map_create(lv_obj_t *workspace)
         lv_obj_set_width(s->note, lv_pct(90));
         lv_obj_align(s->note, LV_ALIGN_BOTTOM_LEFT, 14, -22);
     } else {
-        lv_obj_set_width(s->note, lv_pct(46));
+        /* Under 1200 px (interface scale, 0.9.0) the status line is as wide
+         * as the map: the note goes over it, on the right. */
+        lv_display_t *d = lv_obj_get_display(s->map);
+        bool narrow = d != NULL && lv_display_get_horizontal_resolution(d) < 1200;
+        lv_obj_set_width(s->note, lv_pct(narrow ? 60 : 46));
         lv_obj_set_style_text_align(s->note, LV_TEXT_ALIGN_RIGHT, 0);
-        lv_obj_align(s->note, LV_ALIGN_BOTTOM_RIGHT, -52, -14);
+        lv_obj_align(s->note, LV_ALIGN_BOTTOM_RIGHT, -52, narrow ? -36 : -14);
     }
     meshcore_workspace_set_backdrop(workspace, true);
     const char *city = NULL;

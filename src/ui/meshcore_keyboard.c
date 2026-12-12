@@ -354,7 +354,8 @@ lv_obj_t *meshcore_keyboard_create(lv_obj_t *parent, bool compact, meshcore_keyb
     lv_keyboard_set_map(kb, LV_KEYBOARD_MODE_USER_4, map_hex, ctrl_hex);
     lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_USER_1);
     if (top != NULL) {
-        lv_obj_set_size(kb, lv_pct(100), MESHCORE_KEYBOARD_DOCKED_HEIGHT);
+        lv_display_t *d = lv_obj_get_display(top);
+        lv_obj_set_size(kb, lv_pct(100), meshcore_keyboard_docked_height(d ? lv_display_get_vertical_resolution(d) : 720));
         lv_obj_align(kb, LV_ALIGN_BOTTOM_MID, 0, 0);
         k->placeholder = lv_obj_create(parent);
         if (k->placeholder == NULL) {
@@ -487,8 +488,9 @@ void meshcore_keyboard_show(lv_obj_t *keyboard, bool shown)
         lv_area_t a;
         lv_obj_get_coords(owner, &a);
         int32_t screen_h = lv_display_get_vertical_resolution(lv_obj_get_display(keyboard));
-        int32_t covered = a.y2 + 1 - (screen_h - MESHCORE_KEYBOARD_DOCKED_HEIGHT);
-        lv_obj_set_height(k->placeholder, LV_CLAMP(0, covered, MESHCORE_KEYBOARD_DOCKED_HEIGHT));
+        int32_t docked = meshcore_keyboard_docked_height(screen_h);
+        int32_t covered = a.y2 + 1 - (screen_h - docked);
+        lv_obj_set_height(k->placeholder, LV_CLAMP(0, covered, docked));
         lv_obj_set_hidden(k->placeholder, !shown);
         if (shown)
             lv_obj_move_foreground(keyboard); /* over sheets opened since */
@@ -533,4 +535,10 @@ static lv_obj_t *find_in(lv_obj_t *obj)
 lv_obj_t *meshcore_keyboard_find(lv_obj_t *root)
 {
     return root != NULL ? find_in(root) : NULL;
+}
+
+int32_t meshcore_keyboard_docked_height(int32_t screen_height)
+{
+    int32_t h = screen_height * 44 / 100; /* 320 of 720 lines */
+    return LV_CLAMP(120, h, MESHCORE_KEYBOARD_DOCKED_HEIGHT);
 }

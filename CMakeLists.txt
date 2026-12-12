@@ -164,7 +164,7 @@ add_executable(main ${MAIN_SOURCES})
 # Application state and simulation provider: plain C, independent of LVGL.
 add_library(meshcore_app STATIC src/app/meshcore_model.c src/app/meshcore_sim.c src/app/meshcore_channel.c
     src/app/meshcore_sha256.c src/app/meshcore_random.c src/app/meshcore_geo.c src/app/meshcore_geo_filter.c src/app/meshcore_radio_presets.c src/app/meshcore_touch.c src/app/meshcore_packet.c src/app/meshcore_tiles.c
-    src/app/meshcore_png.c src/app/meshcore_storage.c src/app/meshcore_seen.c src/app/meshcore_basemap.c src/app/meshcore_clock.c
+    src/app/meshcore_png.c src/app/meshcore_storage.c src/app/meshcore_seen.c src/app/meshcore_sound.c src/app/meshcore_basemap.c src/app/meshcore_clock.c
     src/app/meshcore_tile_cache.c src/app/meshcore_tile_job.c src/app/meshcore_map_config.c src/app/meshcore_keys.c
     src/app/meshcore_http.c src/app/meshcore_tile_fetch.c src/app/meshcore_wifi.c src/app/meshcore_wifi_file.c src/app/meshcore_keys_file.c src/app/meshcore_net_probe.c
     src/app/meshcore_tile_memory.c src/app/meshcore_trace.c src/app/meshcore_prefs.c src/app/meshcore_mesh_auto.c src/app/meshcore_update.c
@@ -296,6 +296,11 @@ if(BUILD_TESTING AND NOT USE_FREERTOS)
     set_target_properties(test_meshcore_update PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
     target_compile_options(test_meshcore_update PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME meshcore_update COMMAND test_meshcore_update)
+    add_executable(test_meshcore_sound tests/test_meshcore_sound.c)
+    target_link_libraries(test_meshcore_sound PRIVATE meshcore_app m)
+    set_target_properties(test_meshcore_sound PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    target_compile_options(test_meshcore_sound PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME meshcore_sound COMMAND test_meshcore_sound)
     add_executable(test_meshcore_mesh_auto tests/test_meshcore_mesh_auto.c)
     target_link_libraries(test_meshcore_mesh_auto PRIVATE meshcore_app)
     set_target_properties(test_meshcore_mesh_auto PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
@@ -441,7 +446,8 @@ if(BUILD_TESTING AND NOT USE_FREERTOS)
     set_target_properties(test_interactions PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
     # Real SDL mouse, wheel and key events on every page; each resolution and
     # window zoom in its own process.
-    foreach(config "1280;720;1" "1280;720;0.75" "1280;720;0.5" "320;480;1" "320;480;0.75" "320;480;0.5")
+    foreach(config "1280;720;1" "1280;720;0.75" "1280;720;0.5" "320;480;1" "320;480;0.75" "320;480;0.5"
+                   "1024;576;1") # interface scale 125 % (0.9.0)
         list(GET config 0 w)
         list(GET config 1 h)
         list(GET config 2 z)

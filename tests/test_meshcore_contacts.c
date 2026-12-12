@@ -132,8 +132,10 @@ static void test_screen(int32_t width, int32_t height)
     check_inside(discover, bar);
     check_inside(advertise, bar);
     /* Compact layout: icon-only buttons (the labels would not fit). */
-    CHECK(lv_obj_is_hidden(find_text(discover, "DISCOVER")) == (width < 640));
-    CHECK(lv_obj_is_hidden(find_text(advertise, "ADVERTISE")) == (width < 640));
+    CHECK(lv_obj_is_hidden(find_text(discover, "DISCOVER")) == (width < 1000)); /* 852: icons (0.9.0) */
+    CHECK(lv_obj_is_hidden(find_text(advertise, "ADVERTISE")) == (width < 1000));
+    if (width >= 1000)
+        check_inside(find_text(discover, "DISCOVER"), discover);
     /* Buttons in the header: right of the title, left of the module state
      * (compact: the state sits under the title, the buttons end the line). */
     CHECK(bar == meshcore_workspace_header(workspace) && !lv_obj_is_hidden(bar));
@@ -142,6 +144,9 @@ static void test_screen(int32_t width, int32_t height)
     lv_obj_get_coords(bar, &header_area);
     lv_obj_get_coords(find_text(workspace, "CONTACTS"), &title_area);
     lv_obj_get_coords(lv_obj_get_parent(find_text(workspace, "MODULE CONNECTÉ")), &state_area);
+    if (title_area.x2 >= header_area.x1)
+        fprintf(stderr, "title %d-%d, buttons %d-%d, state %d-%d (width %d)\n", (int)title_area.x1, (int)title_area.x2,
+                (int)header_area.x1, (int)header_area.x2, (int)state_area.x1, (int)state_area.x2, (int)width);
     CHECK(title_area.x2 < header_area.x1);
     if (width >= 640)
         CHECK(header_area.x2 < state_area.x1 && header_area.y1 < state_area.y2 && state_area.y1 < header_area.y2);
@@ -459,29 +464,30 @@ static void test_screen(int32_t width, int32_t height)
     /* Home: ANNONCER on the last advert row, zero-hop. */
     lv_obj_t *home = meshcore_navigation_get_home(nav);
     /* Compact layout: the antenna icon alone. */
-    lv_obj_t *shortcut = button_of(home, width < 640 ? LV_SYMBOL_WIFI : LV_SYMBOL_WIFI " ANNONCER");
+    lv_obj_t *shortcut = button_of(home, width < 1200 ? LV_SYMBOL_WIFI : LV_SYMBOL_WIFI " ANNONCER");
     CHECK(shortcut && !lv_obj_has_state(shortcut, LV_STATE_DISABLED) && !lv_obj_is_hidden(shortcut));
     lv_obj_update_layout(nav);
     check_inside(shortcut, lv_obj_get_parent(lv_obj_get_parent(shortcut)));
     lv_obj_send_event(shortcut, LV_EVENT_CLICKED, NULL);
     CHECK(meshcore_model_advert_state(&model) == MESHCORE_ACTION_QUEUED);
-    CHECK(find_text(home, "en cours…") && (width < 640 || find_text(home, LV_SYMBOL_WIFI " EN COURS…")));
+    CHECK(find_text(home, "en cours…") && (width < 1200 || find_text(home, LV_SYMBOL_WIFI " EN COURS…")));
     run(MESHCORE_SIM_ADVERT_MS + 100U);
     /* Sent, but the button stays lit with its waves for 1.8 s, then flashes. */
     CHECK(meshcore_model_advert_state(&model) == MESHCORE_ACTION_IDLE);
-    CHECK(width < 640 || find_text(home, LV_SYMBOL_WIFI " EN COURS…"));
+    CHECK(width < 1200 || find_text(home, LV_SYMBOL_WIFI " EN COURS…"));
     lv_refr_now(display); /* drawn mid-animation without trouble */
     run(1600);
     lv_refr_now(display); /* and flashing */
     CHECK(meshcore_model_self_advert_scope(&model, &scope) && scope == MESHCORE_ADVERT_ZERO_HOP);
-    CHECK(find_text(home, width < 640 ? "< 1 min" : "< 1 min · 0 saut") &&
-          find_text(home, width < 640 ? LV_SYMBOL_WIFI : LV_SYMBOL_WIFI " ANNONCER"));
+    /* Below 1200 px wide (compact, interface scale): the icon, the age alone. */
+    CHECK(find_text(home, width < 1200 ? "< 1 min" : "< 1 min · 0 saut") &&
+          find_text(home, width < 1200 ? LV_SYMBOL_WIFI : LV_SYMBOL_WIFI " ANNONCER"));
     /* The longest value and the shortcut stay clear of the row name. */
     CHECK(meshcore_model_request_advert(&model, MESHCORE_ADVERT_FLOOD));
     run(MESHCORE_SIM_ADVERT_MS + 100U);
-    CHECK(find_text(home, width < 640 ? "< 1 min" : "< 1 min · flood"));
+    CHECK(find_text(home, width < 1200 ? "< 1 min" : "< 1 min · flood"));
     lv_obj_update_layout(nav);
-    lv_obj_t *advert_row = lv_obj_get_parent(find_text(home, "DERNIÈRE ANNONCE"));
+    lv_obj_t *advert_row = lv_obj_get_parent(find_text(home, width >= 640 && width < 1200 ? "ANNONCE" : "DERNIÈRE ANNONCE"));
     lv_area_t name_area, holder_area;
     lv_obj_get_coords(lv_obj_get_child(advert_row, 0), &name_area);
     lv_obj_get_coords(lv_obj_get_child(advert_row, 1), &holder_area);
@@ -541,6 +547,7 @@ int main(void)
     test_texts();
     test_screen(1280, 720);
     test_screen(320, 480);
+    test_screen(1024, 576); /* interface scale 125 % (0.9.0) */
     CHECK(lv_mem_test() == LV_RESULT_OK);
     lv_deinit();
     puts("Contacts: DISCOVER, ADVERTISE, scope menu, Home shortcut, failures and lifetime passed");

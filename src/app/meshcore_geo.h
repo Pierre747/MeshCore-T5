@@ -22,6 +22,10 @@ typedef struct {
 bool meshcore_geo_to_pixel(meshcore_geo_point_t point, unsigned int zoom, double *x, double *y);
 /* Inverse; the pixel wraps around in x and is clamped in y. */
 meshcore_geo_point_t meshcore_geo_from_pixel(double x, double y, unsigned int zoom);
+/* Great-circle distance (metres, mean Earth radius) and initial bearing
+ * (degrees from true north, clockwise, 0..360) from a to b (0.9.0, the
+ * radar). False when a point is outside ±90/±180. */
+bool meshcore_geo_distance(meshcore_geo_point_t a, meshcore_geo_point_t b, double *metres, double *bearing);
 /* World size in pixels at that zoom. */
 double meshcore_geo_world_size(unsigned int zoom);
 /* Ground metres per pixel at that latitude and zoom. */
