@@ -1,6 +1,7 @@
 #include "meshcore_map.h"
 #include "meshcore_gps_link.h"
 #include "app/meshcore_attr.h"
+#include "app/meshcore_iplocate.h"
 #include "meshcore_motion.h"
 #include "app/meshcore_storage.h"
 #include "app/meshcore_tile_fetch.h"
@@ -36,6 +37,10 @@ void lv_image_cache_drop(const void *src);
 #define TAP_SLOP 12           /* pixels a finger may move and still tap */
 #define GLIDE_MS 420U         /* recentring on a touched point or a position */
 #define POSITION_ZOOM 14U     /* at least this close when going to a new position */
+#define STATS_MS 10000U       /* drawing figures in the log this often (0.9.2) */
+#define APPROX_ZOOM 11U       /* at least this close on an approximate position */
+#define APPROX_RADIUS_M 5000.0 /* the zone drawn around it: a town */
+#define APPROX_RETRY_MS 600000U /* a failed request: again 10 min later */
 
 typedef struct {
     lv_obj_t *workspace, *map, *zoom_in, *zoom_out, *recentre, *status, *note;
@@ -56,6 +61,7 @@ typedef struct {
     meshcore_reticle_t reticle;
     uint32_t reticle_serial; /* position serial it locked on */
     int satellites_shown;    /* GPS satellites on the status line, -1: GPS off */
+    unsigned int gps_shown;  /* GPS state and satellites in view on the status line (0.9.2) */
     lv_area_t reticle_area;  /* drawn there last frame */
     bool reticle_drawn;
     /* Touch: a tap waits DOUBLE_TAP_MS for a second one (zoom). */
@@ -74,6 +80,38 @@ typedef struct {
     meshcore_map_node_spot_t spots[MESHCORE_MAP_NODES_MAX]; /* drawn last frame, for touches */
     unsigned int spot_count, labels;
     int selected; /* node of the open card, -1 none */
+    /* 0.9.2: LVGL renders the screen in bands (36 lines on the Tab5) and
+     * calls draw_map for each. What a view needs (where the markers go,
+     * which names fit, measured texts) is worked out once per view; each
+     * band only draws what crosses it (0.9.1 measured the names again in
+     * each of the 20 bands: half the time of a frame). */
+    struct {
+        double cx, cy;
+        unsigned int zoom;
+        lv_area_t area;
+        uint32_t nodes, minute;
+        int selected;
+        bool bare, valid;
+    } view;
+    bool spot_stale[MESHCORE_MAP_NODES_MAX];
+    struct {
+        lv_area_t box;
+        char text[MESHCORE_MAP_NODES_LABEL_SIZE];
+        bool stale;
+    } names[MESHCORE_MAP_NODES_MAX];
+    unsigned int name_count;
+    uint32_t nodes_signature; /* what the drawn nodes look like (positions, names, kinds) */
+    bool dragging;            /* a finger moves the map: markers only, names after */
+    /* Tiles not yet at their best last frame (waited for, or a lower zoom
+     * enlarged): a tile that arrives redraws only those places. */
+    lv_area_t redo[TILE_SLOTS];
+    unsigned int redo_count;
+    uint64_t wanted_keys[TILE_SLOTS]; /* told to the downloader last */
+    unsigned int wanted_count;
+    char wanted_basemap[48];
+    /* Drawing figures for the log (0.9.2). */
+    uint32_t stats_since;
+    unsigned int stat_calls, stat_tiles, stat_full, stat_partial;
 } map_t;
 
 /* Shared by the map and Options > Carte: the card, the settings, the
@@ -102,6 +140,13 @@ static struct {
     bool gps_fix, pointed_set;
     uint32_t order, fixed_order, pointed_order, position_serial;
     meshcore_map_position_t last; /* what position_touch() saw last */
+    /* Approximate position from the Internet address (0.9.2). */
+    meshcore_http_transport_t transport; /* the downloader's, for one more request */
+    meshcore_iplocate_t locate;
+    bool locate_ready, locate_refused, approx_set;
+    meshcore_geo_point_t approx;
+    char approx_place[MESHCORE_IPLOCATE_CITY_SIZE];
+    uint32_t locate_next; /* lv tick of the next try, 0: as soon as it may */
 } shared MESHCORE_PSRAM_BSS; /* about 29 KB */
 
 /* Downloaded tiles in RAM: what makes them appear, with or without a card.
@@ -369,6 +414,10 @@ static void current_position(meshcore_map_position_t *p)
     } else if (shared.pointed_set) {
         p->source = MESHCORE_MAP_POSITION_POINTED;
         p->point = shared.pointed;
+    } else if (shared.approx_set && shared.config.ip_position) {
+        p->source = MESHCORE_MAP_POSITION_APPROX;
+        p->point = shared.approx;
+        snprintf(p->place, sizeof(p->place), "%s", shared.approx_place);
     }
     p->serial = shared.position_serial;
 }
@@ -519,6 +568,48 @@ void meshcore_map_gps_lost(void)
     meshcore_trace("position", "GPS : position perdue");
 }
 
+/* An approximate position (0.9.2): no reticle, which would claim a precise
+ * point, but a soft zone the size of a town, its centre, and what it is. */
+static void approx_zone(map_t *s, lv_layer_t *layer, int32_t x, int32_t y, const meshcore_map_position_t *pos)
+{
+    double mpp = meshcore_geo_metres_per_pixel(pos->point.latitude, s->zoom);
+    int32_t r = mpp > 0 ? (int32_t)lround(APPROX_RADIUS_M / mpp) : 40;
+    int32_t smallest = s->compact ? 24 : 40, largest = s->compact ? 120 : 260;
+    r = r < smallest ? smallest : r > largest ? largest : r;
+    lv_area_t disc = {x - r, y - r, x + r, y + r};
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    d.radius = LV_RADIUS_CIRCLE;
+    d.bg_color = lv_color_hex(0xAE72FD);
+    d.bg_opa = 38;
+    d.border_color = lv_color_hex(0xC99AFF);
+    d.border_width = 2;
+    d.border_opa = 170;
+    lv_draw_rect(layer, &d, &disc);
+    lv_area_t dot = {x - 5, y - 5, x + 5, y + 5};
+    lv_draw_rect_dsc_init(&d);
+    d.radius = LV_RADIUS_CIRCLE;
+    d.bg_color = lv_color_hex(0xE9DAFF);
+    d.border_color = lv_color_hex(0x080711);
+    d.border_width = 2;
+    lv_draw_rect(layer, &d, &dot);
+    char text[96];
+    snprintf(text, sizeof(text), "%s%s%s", "ZONE APPROXIMATIVE", pos->place[0] ? " • " : "", pos->place);
+    for (char *c = text; *c != '\0'; ++c) /* the town in capitals too (ASCII letters) */
+        if (*c >= 'a' && *c <= 'z')
+            *c = (char)(*c - 'a' + 'A');
+    lv_draw_label_dsc_t l;
+    lv_draw_label_dsc_init(&l);
+    l.font = s->compact ? meshcore_typography_micro() : meshcore_typography_mono();
+    l.color = lv_color_hex(0xE9DAFF);
+    l.align = LV_TEXT_ALIGN_CENTER;
+    l.text = text;
+    l.text_local = 1;
+    int32_t half = s->compact ? 110 : 200;
+    lv_area_t where = {x - half, y + r + 6, x + half, y + r + 6 + l.font->line_height};
+    lv_draw_label(layer, &l, &where);
+}
+
 /* Reticle and the square of a long press, over the tiles. */
 static void position_marks(map_t *s, lv_layer_t *layer, const lv_area_t *a)
 {
@@ -531,6 +622,10 @@ static void position_marks(map_t *s, lv_layer_t *layer, const lv_area_t *a)
     s->reticle_drawn = false;
     if (pos.source == MESHCORE_MAP_POSITION_NONE || !s->reticle.locked_once || !geo_to_screen(s, a, pos.point, &x, &y))
         return;
+    if (pos.source == MESHCORE_MAP_POSITION_APPROX) {
+        approx_zone(s, layer, x, y, &pos);
+        return;
+    }
     char coords[MESHCORE_GEO_TEXT_SIZE];
     meshcore_geo_format(pos.point, coords);
     meshcore_reticle_kind_t kind = pos.source == MESHCORE_MAP_POSITION_GPS     ? MESHCORE_RETICLE_GPS
@@ -547,14 +642,39 @@ static void position_marks(map_t *s, lv_layer_t *layer, const lv_area_t *a)
 /* Nodes with an advertised position, over the tiles and under the reticle:
  * markers first, then names where they fit (no names below zoom 9 when
  * many nodes crowd the view). */
-static void node_marks(map_t *s, lv_layer_t *layer, const lv_area_t *a)
+/* Whether box crosses the band LVGL renders now. */
+static bool in_band(const lv_layer_t *layer, const lv_area_t *box)
 {
+    const lv_area_t *c = &layer->_clip_area;
+    return box->x1 <= c->x2 && c->x1 <= box->x2 && box->y1 <= c->y2 && c->y1 <= box->y2;
+}
+
+/* Where the markers and names of this view go, worked out once per view
+ * (s->view), not in every band. */
+static void place_nodes(map_t *s, const lv_area_t *a)
+{
+    uint32_t now = 0;
+    bool have_now = s->model != NULL && meshcore_model_now(s->model, &now);
+    uint32_t minute = have_now ? now / 60000U : 0;
+    if (s->view.valid && s->view.cx == s->cx && s->view.cy == s->cy && s->view.zoom == s->zoom &&
+        s->view.area.x1 == a->x1 && s->view.area.y1 == a->y1 && s->view.area.x2 == a->x2 &&
+        s->view.area.y2 == a->y2 && s->view.nodes == s->nodes_signature && s->view.minute == minute &&
+        s->view.selected == s->selected && s->view.bare == s->dragging)
+        return;
+    s->view.valid = true;
+    s->view.cx = s->cx;
+    s->view.cy = s->cy;
+    s->view.zoom = s->zoom;
+    s->view.area = *a;
+    s->view.nodes = s->nodes_signature;
+    s->view.minute = minute;
+    s->view.selected = s->selected;
+    s->view.bare = s->dragging;
     s->spot_count = 0;
+    s->name_count = 0;
     s->labels = 0;
     if (s->model == NULL)
         return;
-    uint32_t now = 0;
-    bool have_now = meshcore_model_now(s->model, &now);
     size_t count = meshcore_model_node_count(s->model);
     lv_area_t near = *a;
     int32_t margin = meshcore_map_node_radius(s->compact) + 8;
@@ -570,25 +690,49 @@ static void node_marks(map_t *s, lv_layer_t *layer, const lv_area_t *a)
         int32_t x, y;
         if (!geo_to_screen(s, a, g, &x, &y) || x < near.x1 || x > near.x2 || y < near.y1 || y > near.y2)
             continue;
-        bool stale = have_now && (int32_t)(now - n->last_heard_ms) > 0 &&
-                     now - n->last_heard_ms > MESHCORE_MAP_NODES_STALE_MS;
-        meshcore_map_node_marker(layer, x, y, n->type, s->compact, n->pending, stale, s->selected == (int)i);
+        s->spot_stale[s->spot_count] = have_now && (int32_t)(now - n->last_heard_ms) > 0 &&
+                                       now - n->last_heard_ms > MESHCORE_MAP_NODES_STALE_MS;
         s->spots[s->spot_count++] = (meshcore_map_node_spot_t){x, y, (uint16_t)i};
     }
-    if (s->zoom < 9 && s->spot_count > 12)
-        return;
+    if (s->dragging || (s->zoom < 9 && s->spot_count > 12))
+        return; /* moving: names once the finger is off; crowded: none */
     lv_area_t placed[MESHCORE_MAP_NODES_MAX];
     unsigned int placed_count = 0;
     lv_area_t clip = *a;
     clip.x2 -= s->compact ? 48 : 110; /* clear of the zoom column */
     for (unsigned int k = 0; k < s->spot_count; ++k) {
         const meshcore_node_t *n = meshcore_model_node(s->model, s->spots[k].index);
-        bool stale = have_now && (int32_t)(now - n->last_heard_ms) > 0 &&
-                     now - n->last_heard_ms > MESHCORE_MAP_NODES_STALE_MS;
-        if (meshcore_map_node_label(layer, s->spots[k].x, s->spots[k].y, n->name, s->compact, stale, placed,
-                                    &placed_count, MESHCORE_MAP_NODES_MAX, &clip))
-            ++s->labels;
+        if (n == NULL)
+            continue;
+        if (meshcore_map_node_label_place(s->spots[k].x, s->spots[k].y, n->name, s->compact, placed, &placed_count,
+                                          MESHCORE_MAP_NODES_MAX, &clip, s->names[s->name_count].text,
+                                          &s->names[s->name_count].box)) {
+            s->names[s->name_count].stale = s->spot_stale[k];
+            ++s->name_count;
+        }
     }
+    s->labels = s->name_count;
+}
+
+/* Nodes with an advertised position, over the tiles and under the reticle:
+ * markers first, then names where they fit (no names below zoom 9 when
+ * many nodes crowd the view, none while the map is dragged). */
+static void node_marks(map_t *s, lv_layer_t *layer, const lv_area_t *a)
+{
+    place_nodes(s, a);
+    int32_t r = meshcore_map_node_radius(s->compact) + 4;
+    for (unsigned int k = 0; k < s->spot_count; ++k) {
+        lv_area_t box = {s->spots[k].x - r, s->spots[k].y - r, s->spots[k].x + r, s->spots[k].y + r};
+        if (!in_band(layer, &box))
+            continue;
+        const meshcore_node_t *n = meshcore_model_node(s->model, s->spots[k].index);
+        if (n != NULL)
+            meshcore_map_node_marker(layer, s->spots[k].x, s->spots[k].y, n->type, s->compact, n->pending,
+                                     s->spot_stale[k], s->selected == (int)s->spots[k].index);
+    }
+    for (unsigned int k = 0; k < s->name_count; ++k)
+        if (in_band(layer, &s->names[k].box))
+            meshcore_map_node_label_draw(layer, &s->names[k].box, s->names[k].text, s->compact, s->names[k].stale);
 }
 
 static void draw_map(lv_event_t *e)
@@ -605,7 +749,9 @@ static void draw_map(lv_event_t *e)
     lv_draw_rect_dsc_t ground;
     lv_draw_rect_dsc_init(&ground);
     ground.bg_color = lv_color_hex(0x06060B);
-    lv_draw_rect(layer, &ground, &a);
+    /* The ground only where no tile covers it (0.9.2: it was filled under
+     * the whole map, then covered by the tiles: a third of a frame). */
+    bool beyond = false; /* rows beyond the poles are on screen */
 
     /* Tiles of the view, centre first (asked first, read first); none is
      * read here: the worker does, and the timer redraws when it is done. */
@@ -620,8 +766,10 @@ static void draw_map(lv_event_t *e)
     unsigned int wanted = 0;
     for (long ty = ty0; ty <= ty1; ++ty)
         for (long tx = tx0; tx <= tx1 && wanted < TILE_SLOTS; ++tx) {
-            if (ty < 0 || ty >= n)
+            if (ty < 0 || ty >= n) {
+                beyond = true;
                 continue; /* beyond the poles: ground only */
+            }
             double dx = (tx + 0.5) * MESHCORE_TILE_SIDE - s->cx, dy = (ty + 0.5) * MESHCORE_TILE_SIDE - s->cy;
             unsigned int k = wanted++;
             while (k > 0 && order[k - 1].d > dx * dx + dy * dy) { /* insertion by distance */
@@ -632,18 +780,31 @@ static void draw_map(lv_event_t *e)
             order[k].ty = ty;
             order[k].d = dx * dx + dy * dy;
         }
+    ++s->stat_calls;
+    s->redo_count = 0;
+    if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > (long)TILE_SLOTS)
+        beyond = true; /* more places than slots (never at 1280 x 720): the ground under all */
+    if (beyond || wanted == 0)
+        lv_draw_rect(layer, &ground, &a);
     if (s->tiles != NULL)
         meshcore_tiles_begin_frame(s->tiles);
     for (unsigned int i = 0; i < wanted; ++i) {
         long tx = order[i].tx, ty = order[i].ty, wx = ((tx % n) + n) % n; /* wraps around the antimeridian */
+        int32_t x = a.x1 + (int32_t)lround(tx * (double)MESHCORE_TILE_SIDE - left);
+        int32_t y = a.y1 + (int32_t)lround(ty * (double)MESHCORE_TILE_SIDE - top);
+        lv_area_t where = {x, y, x + MESHCORE_TILE_SIDE - 1, y + MESHCORE_TILE_SIDE - 1};
         meshcore_tile_info_t info = {MESHCORE_TILE_STATE_NONE, MESHCORE_TILE_SOURCE_NONE, MESHCORE_TILE_SOURCE_NONE, 0};
         const uint16_t *pixels =
             s->tiles != NULL ? meshcore_tiles_get(s->tiles, s->zoom, (uint32_t)wx, (uint32_t)ty, &info) : NULL;
+        if (pixels == NULL || info.source == MESHCORE_TILE_SOURCE_PARENT)
+            s->redo[s->redo_count++] = where; /* not at its best yet: redrawn when it comes */
         if (pixels == NULL) {
             if (info.state == MESHCORE_TILE_STATE_PENDING)
                 ++s->pending;
             else
                 ++s->missing;
+            if (!beyond && in_band(layer, &where))
+                lv_draw_rect(layer, &ground, &where);
             continue;
         }
         lv_image_dsc_t *img = &s->images[s->drawn++];
@@ -663,9 +824,9 @@ static void draw_map(lv_event_t *e)
             ++s->from_memory;
         if (info.source == MESHCORE_TILE_SOURCE_PARENT)
             ++s->from_parent;
-        int32_t x = a.x1 + (int32_t)lround(tx * (double)MESHCORE_TILE_SIDE - left);
-        int32_t y = a.y1 + (int32_t)lround(ty * (double)MESHCORE_TILE_SIDE - top);
-        lv_area_t where = {x, y, x + MESHCORE_TILE_SIDE - 1, y + MESHCORE_TILE_SIDE - 1};
+        if (!in_band(layer, &where))
+            continue; /* another band's: counted, not drawn here */
+        ++s->stat_tiles;
         lv_draw_image_dsc_t d;
         lv_draw_image_dsc_init(&d);
         d.src = img;
@@ -685,12 +846,19 @@ static void draw_map(lv_event_t *e)
                        ((tx0 % n) + n) % n, ((tx1 % n) + n) % n, ty0 < 0 ? 0 : ty0, ty1 >= n ? n - 1 : ty1, s->drawn,
                        s->from_memory, s->from_cache, s->from_parent, s->pending, s->missing);
     }
-    /* The downloader keeps only the tiles still on screen. */
+    /* The downloader keeps only the tiles still on screen; told when they
+     * change, not in every band. */
     if (shared.fetcher != NULL && shared.has_current) {
         uint64_t keys[TILE_SLOTS];
         for (unsigned int i = 0; i < wanted; ++i)
             keys[i] = meshcore_fetch_pack(s->zoom, (uint32_t)(((order[i].tx % n) + n) % n), (uint32_t)order[i].ty);
-        meshcore_fetcher_want(shared.fetcher, shared.current.id, keys, wanted);
+        if (wanted != s->wanted_count || memcmp(keys, s->wanted_keys, wanted * sizeof(keys[0])) != 0 ||
+            strcmp(s->wanted_basemap, shared.current.id) != 0) {
+            meshcore_fetcher_want(shared.fetcher, shared.current.id, keys, wanted);
+            memcpy(s->wanted_keys, keys, wanted * sizeof(keys[0]));
+            s->wanted_count = wanted;
+            snprintf(s->wanted_basemap, sizeof(s->wanted_basemap), "%s", shared.current.id);
+        }
     }
     graticule(s, layer, &a, left, top);
     if (meshcore_motion_animated()) /* four gradient bands on every redraw: not on the Tab5 */
@@ -747,7 +915,8 @@ static int gps_satellites(void)
     return g.state == MESHCORE_GPS_LINK_FIX ? (int)g.satellites : 0;
 }
 
-static void refresh(map_t *s)
+/* The status line and the zoom buttons; the map itself is not redrawn. */
+static void refresh_texts(map_t *s)
 {
     meshcore_geo_point_t c = meshcore_geo_from_pixel(s->cx, s->cy, s->zoom);
     char where[MESHCORE_GEO_TEXT_SIZE], text[192];
@@ -757,13 +926,24 @@ static void refresh(map_t *s)
     const char *label = pos.source == MESHCORE_MAP_POSITION_GPS       ? "POSITION GPS"
                         : pos.source == MESHCORE_MAP_POSITION_FIXED   ? "POSITION FIXE"
                         : pos.source == MESHCORE_MAP_POSITION_POINTED ? "POSITION POINTÉE"
+                        : pos.source == MESHCORE_MAP_POSITION_APPROX  ? "POSITION APPROX. (INTERNET)"
                                                                       : s->label;
-    /* Satellites the GPS module uses for its fix (0 without), while the GPS is on (0.8.1). */
-    char sats[32] = "";
-    if (s->satellites_shown >= 0)
+    /* Satellites the GPS module uses for its fix (0 without), while the GPS
+     * is on (0.8.1); searching, the ones it sees (0.9.2: "0 SAT." alone read
+     * as a GPS lost). */
+    char sats[48] = "";
+    meshcore_gps_link_status_t g;
+    meshcore_gps_link_status(&g);
+    if (s->satellites_shown >= 0 && g.state == MESHCORE_GPS_LINK_SEARCHING && g.in_view > 0)
+        snprintf(sats, sizeof(sats), "  •  GPS EN RECHERCHE (%u VISIBLES)", (unsigned int)g.in_view);
+    else if (s->satellites_shown >= 0 && g.state == MESHCORE_GPS_LINK_SEARCHING)
+        snprintf(sats, sizeof(sats), "  •  GPS EN RECHERCHE");
+    else if (s->satellites_shown >= 0)
         snprintf(sats, sizeof(sats), "  •  GPS %d SAT.", s->satellites_shown);
     if (label[0] != '\0' && !s->compact) /* compact: the coordinates only */
         snprintf(text, sizeof(text), "%s  •  %s  •  Z%u  •  %s%s", indicator(s), where, s->zoom, label, sats);
+    else if (s->compact && s->satellites_shown >= 0 && g.state == MESHCORE_GPS_LINK_SEARCHING)
+        snprintf(text, sizeof(text), "%s • %s • GPS EN RECHERCHE", indicator(s), where);
     else if (s->compact && s->satellites_shown >= 0) /* 320 px: the satellites instead of the zoom */
         snprintf(text, sizeof(text), "%s • %s • %d SAT.", indicator(s), where, s->satellites_shown);
     else
@@ -772,7 +952,14 @@ static void refresh(map_t *s)
         lv_label_set_text(s->status, text);
     lv_obj_set_state(s->zoom_in, LV_STATE_DISABLED, s->zoom >= MESHCORE_GEO_MAX_ZOOM);
     lv_obj_set_state(s->zoom_out, LV_STATE_DISABLED, s->zoom <= MESHCORE_GEO_MIN_ZOOM);
+}
+
+/* The view changed (moved, zoomed, another position): texts and map. */
+static void refresh(map_t *s)
+{
+    refresh_texts(s);
     lv_obj_invalidate(s->map);
+    ++s->stat_full;
 }
 
 /* "©" is not in the interface fonts yet: "(c)" stands in. */
@@ -840,7 +1027,7 @@ static void update_note(void *user_data)
     note_for(s, note, sizeof(note));
     if (strcmp(lv_label_get_text(s->note), note) != 0)
         lv_label_set_text(s->note, note);
-    refresh(s); /* the indicator follows the tiles drawn */
+    refresh_texts(s); /* the indicator follows the tiles drawn; the map is already drawn */
 }
 
 /* After a frame: the texts follow, but not from inside the rendering. */
@@ -881,6 +1068,72 @@ static void tile_missing(void *user, const meshcore_basemap_t *base, unsigned in
 /* Finished tiles in, card watched. */
 static void apply_tap(map_t *s, lv_point_t p);
 
+/* Drawing figures of the last STATS_MS, in the log while the map works. */
+static void map_stats(map_t *s, uint32_t now)
+{
+    if (s->stats_since == 0)
+        s->stats_since = now;
+    if (lv_tick_diff(now, s->stats_since) < STATS_MS)
+        return;
+    if (s->stat_calls > 0)
+        meshcore_notice("carte", "dessin en %u s : %u passages, %u tuiles copiées, %u redessins complets et %u partiels "
+                                 "après une tuile, %u nœuds, %u noms",
+                        STATS_MS / 1000U, s->stat_calls, s->stat_tiles, s->stat_full, s->stat_partial, s->spot_count,
+                        s->name_count);
+    s->stats_since = now;
+    s->stat_calls = s->stat_tiles = s->stat_full = s->stat_partial = 0;
+}
+
+/* The approximate position (0.9.2): asked once a session when the map has
+ * no better one, Internet is there and a Geoapify key is saved; a failure
+ * is tried again 10 min later, a refused key not before the key changes. */
+static void locate_tick(map_t *s, uint32_t now)
+{
+    if (!shared.locate_ready)
+        return;
+    meshcore_iplocate_result_t r = meshcore_iplocate_poll(&shared.locate);
+    if (r.state == MESHCORE_IPLOCATE_FOUND) {
+        shared.approx = r.point;
+        snprintf(shared.approx_place, sizeof(shared.approx_place), "%s", r.city);
+        shared.approx_set = true;
+        bool alone = !shared.gps_fix && !shared.config.fixed_set && !shared.pointed_set;
+        if (position_touch() && alone && shared.config.ip_position && s != NULL)
+            glide_to(s, r.point, APPROX_ZOOM); /* nothing better: go there */
+        meshcore_notice("position", "position approximative reçue par Internet%s (carte seulement)",
+                        r.city[0] ? ", avec la ville" : "");
+    } else if (r.state == MESHCORE_IPLOCATE_FAILED || r.state == MESHCORE_IPLOCATE_REFUSED) {
+        shared.locate_next = now + APPROX_RETRY_MS;
+        if (shared.locate_next == 0)
+            shared.locate_next = 1;
+        shared.locate_refused = r.state == MESHCORE_IPLOCATE_REFUSED;
+        meshcore_notice("position", "position approximative : %s",
+                        shared.locate_refused ? "clé Geoapify refusée" : "pas de réponse, nouvel essai dans 10 min");
+    }
+    if (r.state == MESHCORE_IPLOCATE_RUNNING || shared.approx_set || shared.locate_refused ||
+        !shared.config.ip_position || shared.gps_fix || shared.config.fixed_set || !meshcore_map_online() ||
+        (shared.locate_next != 0 && (int32_t)(now - shared.locate_next) < 0))
+        return;
+    char key[MESHCORE_KEY_MAX + 1];
+    if (!meshcore_keys_copy(meshcore_map_keys(), MESHCORE_KEY_GEOAPIFY, key, sizeof(key)) || key[0] == '\0')
+        return;
+    if (meshcore_iplocate_start(&shared.locate, key)) {
+        shared.locate_next = now + APPROX_RETRY_MS; /* not again before its answer and the pause */
+        if (shared.locate_next == 0)
+            shared.locate_next = 1;
+        meshcore_notice("position", "position approximative demandée à Geoapify (adresse Internet)");
+    }
+    meshcore_keys_wipe(key, sizeof(key));
+}
+
+void meshcore_map_forget_approx(void)
+{
+    shared.approx_set = false;
+    shared.approx_place[0] = '\0';
+    shared.locate_refused = false;
+    shared.locate_next = 0;
+    position_touch();
+}
+
 static void poll_timer(lv_timer_t *timer)
 {
     map_t *s = lv_timer_get_user_data(timer);
@@ -903,10 +1156,15 @@ static void poll_timer(lv_timer_t *timer)
         lv_obj_invalidate_area(s->map, &s->reticle_area); /* only around it */
     }
     int sats = gps_satellites();
-    if (sats != s->satellites_shown) { /* the count changes on its own */
+    meshcore_gps_link_status_t g;
+    meshcore_gps_link_status(&g);
+    unsigned int gps_now = (unsigned int)g.state * 1000U + (g.in_view < 999U ? g.in_view : 999U);
+    if (sats != s->satellites_shown || gps_now != s->gps_shown) { /* the counts change on their own */
         s->satellites_shown = sats;
-        refresh(s);
+        s->gps_shown = gps_now;
+        refresh_texts(s);
     }
+    locate_tick(s, now);
     if (++s->ticks % CARD_TICKS == 0 && shared.root[0] != '\0' && meshcore_storage_poll(&shared.card)) {
         select_basemap(); /* card removed or inserted: everything read again */
         if (s->tiles != NULL)
@@ -963,10 +1221,20 @@ static void poll_timer(lv_timer_t *timer)
     if (meshcore_motion_animated() && meshcore_acquire_active(&s->acquire))
         lv_obj_invalidate(s->map); /* the sequence moves (25 images a second) */
     if (s->tiles != NULL && meshcore_tiles_poll(s->tiles)) {
-        /* Slots refilled hold new pixels at the same addresses. */
+        /* Slots refilled hold new pixels at the same addresses. Only the
+         * places still waiting are drawn again (0.9.2: the whole map was,
+         * for each tile, several times a second while downloading). */
         lv_image_cache_drop(NULL);
-        lv_obj_invalidate(s->map);
+        if (s->redo_count == 0) {
+            lv_obj_invalidate(s->map);
+            ++s->stat_full;
+        } else {
+            for (unsigned int i = 0; i < s->redo_count; ++i)
+                lv_obj_invalidate_area(s->map, &s->redo[i]);
+            ++s->stat_partial;
+        }
     }
+    map_stats(s, now);
 }
 
 static void zoom_at(map_t *s, int delta, double fx, double fy)
@@ -1080,6 +1348,11 @@ static void map_event(lv_event_t *e)
 {
     map_t *s = lv_event_get_user_data(e);
     lv_event_code_t code = lv_event_get_code(e);
+    if ((code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) && s->dragging) {
+        s->dragging = false; /* the finger is off: the names come back */
+        lv_obj_invalidate(s->map);
+        ++s->stat_full;
+    }
     lv_indev_t *indev = lv_indev_active();
     if (indev == NULL)
         return;
@@ -1096,6 +1369,8 @@ static void map_event(lv_event_t *e)
         lv_point_t v;
         lv_indev_get_vect(indev, &v);
         s->moved += LV_ABS(v.x) + LV_ABS(v.y);
+        if (s->moved > TAP_SLOP)
+            s->dragging = true; /* names hidden until the finger is off (0.9.2) */
         if (v.x != 0 || v.y != 0) {
             glide_stop(s);
             meshcore_map_pan(s->map, v.x, v.y);
@@ -1414,6 +1689,8 @@ static void card_open_node(map_t *s, size_t index)
     lv_obj_invalidate(s->map);
 }
 
+static uint32_t nodes_signature(const map_t *s);
+
 void meshcore_map_bind_model(lv_obj_t *map, meshcore_model_t *model)
 {
     map_t *s = state(map);
@@ -1421,10 +1698,38 @@ void meshcore_map_bind_model(lv_obj_t *map, meshcore_model_t *model)
         return;
     s->model = model;
     s->model_revision = model != NULL ? meshcore_model_revision(model) : 0;
+    s->nodes_signature = nodes_signature(s);
     s->selected = -1;
     if (card_open_now(s))
         card_close(s);
     lv_obj_invalidate(s->map);
+}
+
+/* What the nodes on the map look like: positions, names, kinds, contact
+ * or not, faded or not. The model changes for many other reasons (battery,
+ * signal, messages): those leave the map as it is (0.9.2). */
+static uint32_t nodes_signature(const map_t *s)
+{
+    uint32_t h = 2166136261U, now = 0;
+    if (s->model == NULL)
+        return h;
+    bool have_now = meshcore_model_now(s->model, &now);
+    size_t count = meshcore_model_node_count(s->model);
+    for (size_t i = 0; i < count; ++i) {
+        const meshcore_node_t *n = meshcore_model_node(s->model, i);
+        if (n == NULL || !n->has_location)
+            continue;
+        bool stale = have_now && (int32_t)(now - n->last_heard_ms) > 0 &&
+                     now - n->last_heard_ms > MESHCORE_MAP_NODES_STALE_MS;
+        int32_t v[5] = {n->latitude_e6, n->longitude_e6, (int32_t)n->type, n->pending ? 1 : 0, stale ? 1 : 0};
+        const uint8_t *b = (const uint8_t *)v;
+        for (size_t k = 0; k < sizeof(v); ++k)
+            h = (h ^ b[k]) * 16777619U;
+        for (const char *c = n->name; *c != '\0'; ++c)
+            h = (h ^ (uint8_t)*c) * 16777619U;
+        h = (h ^ (uint32_t)i) * 16777619U;
+    }
+    return h;
 }
 
 void meshcore_map_update(lv_obj_t *map)
@@ -1433,6 +1738,9 @@ void meshcore_map_update(lv_obj_t *map)
     if (s == NULL || s->model == NULL || meshcore_model_revision(s->model) == s->model_revision)
         return;
     s->model_revision = meshcore_model_revision(s->model);
+    uint32_t signature = nodes_signature(s);
+    bool same = signature == s->nodes_signature;
+    s->nodes_signature = signature;
     if (s->selected >= 0 && card_open_now(s)) {
         const meshcore_node_t *n = meshcore_model_node(s->model, (size_t)s->selected);
         if (n == NULL || !n->has_location)
@@ -1440,8 +1748,10 @@ void meshcore_map_update(lv_obj_t *map)
         else
             node_card_texts(s);
     }
-    if (lv_obj_is_visible(s->map))
+    if (!same && lv_obj_is_visible(s->map)) {
         lv_obj_invalidate(s->map);
+        ++s->stat_full;
+    }
 }
 
 /* ---- Construction ------------------------------------------------------------------ */
@@ -1814,6 +2124,8 @@ bool meshcore_map_set_transport(const meshcore_http_transport_t *transport)
     if (shared.fetcher == NULL)
         return false;
     shared.transport_real = transport->real;
+    shared.transport = *transport;
+    shared.locate_ready = meshcore_iplocate_init(&shared.locate, &shared.transport);
     ensure_config();
     char path[MESHCORE_STORAGE_PATH_SIZE + 48];
     snprintf(path, sizeof(path), "%s/core5/cache/geoapify/quota.txt", shared.root);
@@ -1851,6 +2163,9 @@ void meshcore_map_shutdown(void)
 {
     meshcore_fetcher_destroy(shared.fetcher); /* joins the download threads */
     shared.fetcher = NULL;
+    if (shared.locate_ready)
+        meshcore_iplocate_deinit(&shared.locate); /* joins a request still running */
+    shared.locate_ready = false;
     shared.transport_real = false;
     meshcore_tile_memory_clear(tile_memory()); /* its lock stays for a map still alive */
 }

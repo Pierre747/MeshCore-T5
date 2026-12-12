@@ -1092,6 +1092,11 @@ static void *worker(void *arg)
 {
     worker_arg_t *a = arg;
     meshcore_fetcher_t *f = a->f;
+    /* 0.9.2: a connection kept open holds internal RAM on the Tab5 (0.9.1
+     * log: 54 KB left after browsing the map, never given back); after
+     * MESHCORE_FETCH_IDLE_CLOSE_MS without a request, it is closed. */
+    bool kept = false;
+    uint64_t last = 0;
     pthread_mutex_lock(&f->lock);
     while (f->running) {
         int index = take_locked(f);
@@ -1099,6 +1104,16 @@ static void *worker(void *arg)
             f->job_busy = true;
             pthread_mutex_unlock(&f->lock);
             job_step(f, a->index);
+            pthread_mutex_lock(&f->lock);
+            kept = true;
+            last = f->time(f->time_user);
+            continue;
+        }
+        if (index < 0 && kept && f->time(f->time_user) - last >= MESHCORE_FETCH_IDLE_CLOSE_MS) {
+            kept = false;
+            ++f->stats.idle_closed;
+            pthread_mutex_unlock(&f->lock);
+            meshcore_http_release(&f->transport);
             pthread_mutex_lock(&f->lock);
             continue;
         }
@@ -1117,6 +1132,8 @@ static void *worker(void *arg)
         pthread_mutex_unlock(&f->lock);
         run(f, a->index, index);
         pthread_mutex_lock(&f->lock);
+        kept = true;
+        last = f->time(f->time_user);
     }
     pthread_mutex_unlock(&f->lock);
     meshcore_http_release(&f->transport); /* the worker ends: its connection with it */

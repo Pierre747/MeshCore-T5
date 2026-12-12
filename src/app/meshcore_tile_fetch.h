@@ -39,6 +39,11 @@
 #define MESHCORE_FETCH_WORKERS 2
 #endif
 #define MESHCORE_FETCH_QUEUE 32
+/* A worker closes its kept connection (meshcore_http_release) after this
+ * long without a request: it holds internal RAM on the Tab5 (0.9.2). */
+#ifndef MESHCORE_FETCH_IDLE_CLOSE_MS
+#define MESHCORE_FETCH_IDLE_CLOSE_MS 20000U
+#endif
 
 typedef enum {
     MESHCORE_FETCH_EVENT_NONE = 0,
@@ -64,6 +69,7 @@ typedef struct {
 typedef struct {
     unsigned int requests, tiles, no_tiles, refused, quota, retries, cancelled, dropped, rejected, not_cached,
         watermarks, purges;
+    unsigned int idle_closed; /* kept connections closed after a quiet spell (0.9.2) */
 } meshcore_fetch_stats_t;
 
 typedef struct meshcore_fetcher meshcore_fetcher_t;

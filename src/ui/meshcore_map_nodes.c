@@ -112,16 +112,17 @@ static bool overlaps(const lv_area_t *a, const lv_area_t *b)
     return a->x1 <= b->x2 && b->x1 <= a->x2 && a->y1 <= b->y2 && b->y1 <= a->y2;
 }
 
-bool meshcore_map_node_label(lv_layer_t *layer, int32_t x, int32_t y, const char *name, bool compact, bool stale,
-                             lv_area_t *placed, unsigned int *count, unsigned int max, const lv_area_t *clip)
+bool meshcore_map_node_label_place(int32_t x, int32_t y, const char *name, bool compact, lv_area_t *placed,
+                                   unsigned int *count, unsigned int max, const lv_area_t *clip,
+                                   char text[MESHCORE_MAP_NODES_LABEL_SIZE], lv_area_t *out)
 {
-    if (name == NULL || name[0] == '\0' || placed == NULL || count == NULL || *count >= max)
+    if (name == NULL || name[0] == '\0' || placed == NULL || count == NULL || *count >= max || text == NULL ||
+        out == NULL)
         return false;
     const lv_font_t *font = compact ? meshcore_typography_micro() : meshcore_typography_mono();
     /* One line: a name too wide loses its end, "…" in its place. */
     int32_t widest = compact ? 140 : 220;
-    char text[MESHCORE_MODEL_NAME_SIZE + 4];
-    snprintf(text, sizeof(text), "%s", name);
+    snprintf(text, MESHCORE_MAP_NODES_LABEL_SIZE, "%s", name);
     lv_point_t size;
     lv_text_get_size(&size, text, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
     size_t len = strlen(text);
@@ -140,21 +141,40 @@ bool meshcore_map_node_label(lv_layer_t *layer, int32_t x, int32_t y, const char
         if (overlaps(&box, &placed[i]))
             return false;
     placed[(*count)++] = box;
+    *out = box;
+    return true;
+}
+
+void meshcore_map_node_label_draw(lv_layer_t *layer, const lv_area_t *box, const char *text, bool compact, bool stale)
+{
+    if (layer == NULL || box == NULL || text == NULL)
+        return;
+    int32_t pad = compact ? 2 : 3;
     lv_draw_rect_dsc_t bg;
     lv_draw_rect_dsc_init(&bg);
     bg.bg_color = lv_color_hex(OUTLINE);
     bg.bg_opa = stale ? 120 : 190;
     bg.radius = 4;
-    lv_draw_rect(layer, &bg, &box);
+    lv_draw_rect(layer, &bg, box);
     lv_draw_label_dsc_t l;
     lv_draw_label_dsc_init(&l);
-    l.font = font;
+    l.font = compact ? meshcore_typography_micro() : meshcore_typography_mono();
     l.color = lv_color_hex(0xECE4FB);
     l.opa = stale ? 150 : LV_OPA_COVER;
     l.text = text;
     l.text_local = 1;
-    lv_area_t where = {box.x1 + pad, box.y1 + pad, box.x2 - pad, box.y2 - pad};
+    lv_area_t where = {box->x1 + pad, box->y1 + pad, box->x2 - pad, box->y2 - pad};
     lv_draw_label(layer, &l, &where);
+}
+
+bool meshcore_map_node_label(lv_layer_t *layer, int32_t x, int32_t y, const char *name, bool compact, bool stale,
+                             lv_area_t *placed, unsigned int *count, unsigned int max, const lv_area_t *clip)
+{
+    char text[MESHCORE_MAP_NODES_LABEL_SIZE];
+    lv_area_t box;
+    if (!meshcore_map_node_label_place(x, y, name, compact, placed, count, max, clip, text, &box))
+        return false;
+    meshcore_map_node_label_draw(layer, &box, text, compact, stale);
     return true;
 }
 

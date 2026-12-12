@@ -32,7 +32,7 @@ typedef struct {
         *zoom_max_more, *estimate, *download, *download_note, *progress, *progress_note, *pause, *resume, *cancel;
     lv_obj_t *permanent;
     /* Position: GPS switch, fixed position (edited in the editor below). */
-    lv_obj_t *gps_section, *gps, *gps_sats, *gps_note, *fixed_text, *fixed_edit, *fixed_clear, *position_note;
+    lv_obj_t *gps_section, *gps, *ip, *ip_note, *gps_sats, *gps_note, *fixed_text, *fixed_edit, *fixed_clear, *position_note;
     bool editing_position;           /* the editor holds a position, not a key */
     char position_initial[MESHCORE_GEO_TEXT_SIZE]; /* text the editor opened with */
     /* API keys: one block per key, the simulated answer, the editor. */
@@ -191,6 +191,8 @@ static void edit_switches(meshcore_map_config_t *c, sheet_t *s, lv_obj_t *t)
         c->prefetch = on;
     else if (t == s->gps)
         c->gps_enabled = on;
+    else if (t == s->ip)
+        c->ip_position = on;
 }
 
 static void edit_steps(meshcore_map_config_t *c, sheet_t *s, lv_obj_t *t)
@@ -831,6 +833,20 @@ static void refresh_position(sheet_t *s)
         snprintf(line, sizeof(line), "%s", where);
     }
     set_text(s->fixed_text, line);
+    /* Approximate position (0.9.2). */
+    lv_obj_set_state(s->ip, LV_STATE_CHECKED, c->ip_position);
+    if (!c->ip_position)
+        snprintf(line, sizeof(line), "Coupée : sans GPS ni position fixe, la carte n’a pas de position.");
+    else if (pos.source == MESHCORE_MAP_POSITION_APPROX && pos.place[0] != '\0')
+        snprintf(line, sizeof(line), "Zone approximative : %s, d’après ton adresse Internet. Pour la carte seulement : "
+                                     "jamais envoyée sur le réseau maillé.", pos.place);
+    else if (pos.source == MESHCORE_MAP_POSITION_APPROX)
+        snprintf(line, sizeof(line), "Zone approximative d’après ton adresse Internet. Pour la carte seulement : jamais "
+                                     "envoyée sur le réseau maillé.");
+    else
+        snprintf(line, sizeof(line), "Sans GPS ni position fixe, la ville de ton adresse Internet (Geoapify, avec ta clé) "
+                                     "sert de zone approximative sur la carte. Jamais envoyée sur le réseau maillé.");
+    set_text(s->ip_note, line);
     button_text(s->fixed_edit, c->fixed_set ? "MODIFIER" : "SAISIR");
     lv_obj_set_hidden(s->fixed_clear, !c->fixed_set);
 }
@@ -904,6 +920,8 @@ static bool build_position(sheet_t *s, lv_obj_t *column)
         (s->fixed_clear = button(s, row, "EFFACER", false, fixed_clear_clicked)) == NULL ||
         (s->fixed_text = text(p, "", c ? meshcore_typography_micro() : meshcore_typography_mono(), 0xCBB8EA,
                               true)) == NULL ||
+        (s->ip = toggle(s, p, "Position approximative par Internet (IP)", switch_changed)) == NULL ||
+        (s->ip_note = text(p, "", small(s), 0x81758E, true)) == NULL ||
         (s->position_note = text(p,
                                  "Sur la carte : une touche recentre ; sans position GPS, elle pointe aussi ta position et "
                                  "le viseur s’y verrouille. Un appui long donne les coordonnées du lieu, à copier puis "
@@ -1432,8 +1450,10 @@ bool meshcore_map_settings_snapshot(lv_obj_t *section, meshcore_map_settings_sna
         snprintf(out->gps_note, sizeof(out->gps_note), "%s", lv_label_get_text(s->gps_note));
         snprintf(out->gps_sats, sizeof(out->gps_sats), "%s", lv_label_get_text(s->gps_sats));
         snprintf(out->fixed_text, sizeof(out->fixed_text), "%s", lv_label_get_text(s->fixed_text));
+        snprintf(out->ip_note, sizeof(out->ip_note), "%s", lv_label_get_text(s->ip_note));
     }
     out->gps = s->gps;
+    out->ip = s->ip;
     out->fixed_edit = s->fixed_edit;
     out->fixed_clear = s->fixed_clear;
     return true;

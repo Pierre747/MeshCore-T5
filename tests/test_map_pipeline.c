@@ -133,6 +133,11 @@ static meshcore_http_outcome_t fake_get(void *context, const meshcore_http_reque
     (void)context;
     (void)cancel;
     (void)user;
+    if (strcmp(rq->host, "api.geoapify.com") == 0 && strncmp(rq->path, "/v1/ipinfo?apiKey=", 18) == 0) {
+        rs->status = 404; /* the approximate position (0.9.2): not the tiles' business */
+        rs->size = 0;
+        return rs->outcome = MESHCORE_HTTP_DONE;
+    }
     __atomic_add_fetch(&calls, 1U, __ATOMIC_SEQ_CST);
     if (getenv("MESHCORE_ACQ_DUMP") != NULL)
         pause_ms(90); /* captures: tiles arrive one by one, as over a real link */

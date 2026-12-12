@@ -276,6 +276,44 @@ est alimenté dès le début de `app_main`, comme dans le firmware d’usine.
   recalcule le flou à chaque image, et les grands panneaux en avaient de 30
   à 40 px.
 
+## Depuis la 0.9.2
+
+- **RAM interne rendue par la carte** : le journal 0.9.1 finissait à 54 Ko
+  libres (17 Ko au plus bas) après avoir parcouru la carte, et plus aucune
+  tuile ne se téléchargeait (« DMA RAM low »). Une connexion de
+  téléchargement gardée ouverte est maintenant fermée après 20 s sans
+  requête. Les fils de fond (tuiles, téléchargements, vérifications) ont
+  leur pile en PSRAM : 24 Ko de RAM interne chacun rendus. Quand la RAM
+  interne passe sous 90 Ko, le journal dit quelles tâches la tiennent
+  (`internal RAM: … held by …`, au plus toutes les 30 s ;
+  `CONFIG_HEAP_TASK_TRACKING`).
+- **L'écran avant le travail de fond** : la tâche LVGL tournait en
+  priorité 1, sous les fils qui téléchargent et décodent les tuiles
+  (priorité 5) ; elle passe à 3, ces fils à 2.
+- **Carte plus fluide** : LVGL dessine l'écran en bandes de 36 lignes et
+  appelait le dessin de la carte pour chacune ; les noms des nœuds étaient
+  mesurés à chaque bande (la moitié du temps d'une image). Placement des
+  marqueurs et des noms calculé une fois par vue, chaque bande ne dessine
+  que ce qui la traverse ; plus de fond peint sous les tuiles. Une tuile
+  qui arrive ne redessine que les cases encore en attente, plus toute la
+  carte ; le changement d'un nœud sans effet sur la carte (batterie,
+  signal) ne la redessine plus. Pendant un glissement : les marqueurs
+  seuls, les noms au lâcher. Mesure sur ordinateur (`callgrind`, 30 nœuds
+  nommés, 24 tuiles) : -39 % d'instructions par image en glissant. Le
+  journal donne toutes les 10 s : passages de dessin, tuiles copiées,
+  redessins complets et partiels.
+- **Position approximative par Internet** (Options › Système › GPS,
+  allumée par défaut) : sans GPS ni position fixe, la ville de l'adresse
+  Internet (Geoapify IP Geolocation, avec la clé Geoapify, un crédit par
+  demande, une fois par session) s'affiche en zone d'environ 5 km avec
+  « ZONE APPROXIMATIVE • VILLE ». Jamais envoyée sur le réseau maillé,
+  jamais utilisée pour le radar ni les distances, jamais écrite sur la
+  microSD ; le journal ne donne ni la clé, ni l'adresse, ni les
+  coordonnées.
+- **GPS en recherche dit** : la ligne d'état de la carte dit « GPS EN
+  RECHERCHE (N VISIBLES) » au lieu de « GPS 0 SAT. », qui faisait croire
+  à un GPS perdu.
+
 ## Depuis la 0.9.1
 
 - **Interface agrandie retirée** : le 125 % de la 0.9.0 agrandissait une

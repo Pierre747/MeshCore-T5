@@ -168,6 +168,7 @@ add_library(meshcore_app STATIC src/app/meshcore_model.c src/app/meshcore_sim.c 
     src/app/meshcore_tile_cache.c src/app/meshcore_tile_job.c src/app/meshcore_map_config.c src/app/meshcore_keys.c
     src/app/meshcore_http.c src/app/meshcore_tile_fetch.c src/app/meshcore_wifi.c src/app/meshcore_wifi_file.c src/app/meshcore_keys_file.c src/app/meshcore_net_probe.c
     src/app/meshcore_tile_memory.c src/app/meshcore_trace.c src/app/meshcore_prefs.c src/app/meshcore_mesh_auto.c src/app/meshcore_update.c
+    src/app/meshcore_iplocate.c
     src/app/meshcore_bt.c src/app/meshcore_logbook.c src/app/meshcore_backup.c
     src/app/meshcore_nmea.c src/app/meshcore_gps.c src/app/meshcore_companion.c src/app/meshcore_battery.c
     src/app/meshcore_qr_reader.c)
@@ -296,6 +297,11 @@ if(BUILD_TESTING AND NOT USE_FREERTOS)
     set_target_properties(test_meshcore_update PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
     target_compile_options(test_meshcore_update PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME meshcore_update COMMAND test_meshcore_update)
+    add_executable(test_meshcore_iplocate tests/test_meshcore_iplocate.c)
+    target_link_libraries(test_meshcore_iplocate PRIVATE meshcore_app)
+    set_target_properties(test_meshcore_iplocate PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    target_compile_options(test_meshcore_iplocate PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME meshcore_iplocate COMMAND test_meshcore_iplocate)
     add_executable(test_meshcore_sound tests/test_meshcore_sound.c)
     target_link_libraries(test_meshcore_sound PRIVATE meshcore_app m)
     set_target_properties(test_meshcore_sound PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")

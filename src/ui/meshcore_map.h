@@ -143,10 +143,15 @@ typedef enum {
     MESHCORE_MAP_POSITION_GPS,
     MESHCORE_MAP_POSITION_FIXED,
     MESHCORE_MAP_POSITION_POINTED,
+    /* 0.9.2: from the Internet address (Options > Système > GPS, on by
+     * default), when there is no other: a town-level zone on the map, never
+     * on the mesh, never for distances or the radar. */
+    MESHCORE_MAP_POSITION_APPROX,
 } meshcore_map_position_source_t;
 typedef struct {
     meshcore_map_position_source_t source;
     meshcore_geo_point_t point;
+    char place[48];                      /* APPROX: the town when known, else "" */
     bool gps_fix;                        /* the GPS has a fix (used or not) */
     uint32_t serial;                     /* changes with the position or its source */
 } meshcore_map_position_t;
@@ -161,6 +166,9 @@ void meshcore_map_gps_lost(void);
  * Geoapify, after moving half the radius). Not from the GPS: a pointed
  * position (as meshcore_map_point_at). A default position never prefetches. */
 void meshcore_map_set_position(meshcore_geo_point_t position, bool from_gps);
+/* Forgets the approximate position and asks again when it can (tests, a
+ * new network). */
+void meshcore_map_forget_approx(void);
 /* Stops the downloads (end of program, tests), after the screens. */
 void meshcore_map_shutdown(void);
 /* API keys (borrowed, outlives the screens): the platform store, e.g. the

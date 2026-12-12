@@ -40,6 +40,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_heap_caps.h"
+#include "esp_heap_task_info.h"
+#include "esp_pthread.h"
 #include "esp_system.h"
 #include <stdio.h>
 #include "lvgl/lvgl.h"
@@ -322,6 +324,57 @@ static void log_tasks(void)
 #endif
 }
 
+/* Who holds the internal RAM (0.9.2): the 0.9.1 log ended at 54 KB free
+ * after browsing the map, the map's downloads stopped for want of DMA RAM,
+ * and nothing said which task kept it. Told when the free internal RAM is
+ * under 90 KB, at most every 30 s: the five tasks holding the most. */
+#if CONFIG_HEAP_TASK_TRACKING
+static void log_ram_holders(void)
+{
+    enum { MAX_TOTALS = 40, MAX_TASKS = 40 };
+    static heap_task_totals_t totals[MAX_TOTALS] MESHCORE_PSRAM_BSS;
+    static TaskStatus_t tasks[MAX_TASKS] MESHCORE_PSRAM_BSS;
+    static int64_t told;
+    size_t free_internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    int64_t now = esp_timer_get_time();
+    if (free_internal >= 90U * 1024U || (told != 0 && now - told < 30000000))
+        return;
+    told = now;
+    size_t count = 0;
+    heap_task_info_params_t p = {0};
+    p.caps[0] = MALLOC_CAP_INTERNAL;
+    p.mask[0] = MALLOC_CAP_INTERNAL;
+    p.totals = totals;
+    p.num_totals = &count;
+    p.max_totals = MAX_TOTALS;
+    heap_caps_get_per_task_info(&p);
+    UBaseType_t alive = uxTaskGetSystemState(tasks, MAX_TASKS, NULL);
+    char line[256];
+    int used = snprintf(line, sizeof(line), "%u KB free, held by", (unsigned)(free_internal / 1024U));
+    bool shown[MAX_TOTALS] = {false};
+    for (int k = 0; k < 6; ++k) {
+        int best = -1;
+        for (size_t i = 0; i < count; ++i)
+            if (!shown[i] && totals[i].size[0] > 0 && (best < 0 || totals[i].size[0] > totals[best].size[0]))
+                best = (int)i;
+        if (best < 0)
+            break;
+        shown[best] = true;
+        const char *name = totals[best].task == NULL ? "(start-up)" : "(ended task)";
+        for (UBaseType_t t = 0; t < alive; ++t)
+            if (tasks[t].xHandle == totals[best].task)
+                name = tasks[t].pcTaskName;
+        used += snprintf(line + used, sizeof(line) - (size_t)used, "%s %s %u KB (%u blocks)", k ? "," : "", name,
+                         (unsigned)(totals[best].size[0] / 1024U), (unsigned)totals[best].count[0]);
+        if (used >= (int)sizeof(line))
+            break;
+    }
+    ESP_LOGW(TAG, "internal RAM: %s", line);
+}
+#else
+static void log_ram_holders(void) {}
+#endif
+
 /* Notices of the portable code (settings read or saved...) in the log. */
 static void notice_to_log(const char *area, const char *message)
 {
@@ -332,6 +385,20 @@ void app_main(void)
 {
     meshcore_notice_set_sink(notice_to_log);
     tab5_romlog_start(); /* ROM messages (display underruns) into the USB log too */
+    /* 0.9.2: the screen before the background work. This task runs LVGL;
+     * it was at priority 1 under the map's download and decoding threads
+     * (pthreads at 5): while tiles came, the screen waited (0.9.1 log:
+     * pthreads 42 % and 30 %, about 2 images a second). Now LVGL runs at 3
+     * (as its drawing threads), and the threads this task starts (tiles,
+     * downloads, checks) at 2, their stacks in PSRAM: 24 KB of internal RAM
+     * each given back (they never touch the flash). */
+    vTaskPrioritySet(NULL, 3);
+    esp_pthread_cfg_t threads = esp_pthread_get_default_config();
+    threads.prio = 2;
+    threads.stack_alloc_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+    threads.inherit_cfg = false;
+    if (esp_pthread_set_cfg(&threads) != ESP_OK)
+        ESP_LOGW(TAG, "background threads: default settings kept");
     ESP_LOGI(TAG, "CORE5 %s, bêta (MeshCore par le Unit C6L, Wi-Fi par l'ESP32-C6)", MESHCORE_CORE5_VERSION);
     ESP_LOGI(TAG, "start: %s", reset_reason());
     if (tab5_board_init() != ESP_OK)
@@ -489,6 +556,7 @@ void app_main(void)
                          (unsigned)(st.touch_int_low - before.touch_int_low),
                          (unsigned)(st.touch_int_high - before.touch_int_high));
             log_tasks();
+            log_ram_holders();
             before = st;
             busy_ms = 0;
             window_start = t1;

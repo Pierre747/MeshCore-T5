@@ -860,11 +860,22 @@ static void test_gps(void)
     meshcore_settings_update(settings);
     CHECK(meshcore_map_settings_snapshot(section, &ms) && strstr(ms.gps_note, "cherche les satellites") != NULL);
     CHECK(strcmp(ms.gps_sats, "Satellites connectés : 0") == 0); /* always a count (0.8.1) */
+    /* Approximate position from the Internet address (0.9.2): on by
+     * default, said what it is for; off, said too. */
+    CHECK(ms.ip != NULL && lv_obj_has_state(ms.ip, LV_STATE_CHECKED) && strstr(ms.ip_note, "adresse Internet") != NULL);
+    CHECK(strstr(ms.ip_note, "Jamais envoyée sur le réseau maillé") != NULL);
+    flip(ms.ip);
+    meshcore_settings_update(settings);
+    CHECK(!meshcore_map_config()->ip_position && meshcore_map_settings_snapshot(section, &ms) &&
+          strncmp(ms.ip_note, "Coupée", 6) == 0);
+    flip(ms.ip);
+    CHECK(meshcore_map_config()->ip_position);
     meshcore_map_position(&pos);
     CHECK(!pos.gps_fix);
     meshcore_map_snapshot_t mapsnap;
     lv_obj_t *map = meshcore_navigation_get_map(nav);
-    CHECK(meshcore_map_snapshot(map, &mapsnap) && strstr(mapsnap.status, " 0 SAT.") != NULL);
+    /* Searching: said so on the map, not "0 SAT." alone (0.9.2). */
+    CHECK(meshcore_map_snapshot(map, &mapsnap) && strstr(mapsnap.status, "GPS EN RECHERCHE") != NULL);
     /* A fix: the map takes it, Options says how good; the clock gets UTC. */
     feed("GNRMC,214512.00,A,4429.9100,N,00009.9600,E,0.00,,081226,,,A,V");
     feed("GNGGA,214512.00,4429.9100,N,00009.9600,E,1,07,1.8,42.0,M,49.6,M,,");

@@ -185,13 +185,22 @@ static void test_screen(int32_t width, int32_t height, const char *root)
 /* ---- Online: a scripted provider behind the downloader ------------------------------ */
 
 static int online_status = 200;
-static unsigned int online_calls;
+static unsigned int online_calls, locate_calls;
 static meshcore_http_outcome_t online_get(void *context, const meshcore_http_request_t *rq, meshcore_http_response_t *rs,
                                           meshcore_http_cancel_t cancel, void *user)
 {
     (void)context;
     (void)cancel;
     (void)user;
+    if (strcmp(rq->host, "api.geoapify.com") == 0) { /* the approximate position (0.9.2) */
+        __atomic_add_fetch(&locate_calls, 1U, __ATOMIC_SEQ_CST);
+        CHECK(strncmp(rq->path, "/v1/ipinfo?apiKey=", 18) == 0);
+        static const char answer[] = "{\"city\":{\"name\":\"Marmande\"},\"location\":{\"latitude\":44.5,\"longitude\":0.1667}}";
+        rs->status = 200;
+        memcpy(rs->body, answer, sizeof(answer) - 1);
+        rs->size = sizeof(answer) - 1;
+        return rs->outcome = MESHCORE_HTTP_DONE;
+    }
     __atomic_add_fetch(&online_calls, 1U, __ATOMIC_SEQ_CST);
     CHECK(strcmp(rq->host, "maps.geoapify.com") == 0 && strstr(rq->path, "apiKey=") != NULL);
     rs->status = __atomic_load_n(&online_status, __ATOMIC_SEQ_CST);
@@ -226,6 +235,8 @@ static void test_online(const char *root)
     meshcore_map_keys_changed();
     meshcore_map_config_t c = *meshcore_map_config();
     snprintf(c.basemap, sizeof(c.basemap), "geoapify/dark-matter");
+    CHECK(c.ip_position); /* on by default (0.9.2); off while the tiles are checked */
+    c.ip_position = false;
     meshcore_map_set_config(&c);
     meshcore_map_set_network(true);
     CHECK(meshcore_map_online());
@@ -305,6 +316,42 @@ static void test_online(const char *root)
     CHECK(meshcore_keys_info(meshcore_map_keys(), MESHCORE_KEY_GEOAPIFY)->status == MESHCORE_KEY_INVALID);
     CHECK(meshcore_map_snapshot(map, &snap) && snap.tiles_drawn == 0);
     CHECK(strcmp(snap.note, "Geoapify Dark Matter : clé API invalide (Options > Carte)") == 0);
+    CHECK(__atomic_load_n(&locate_calls, __ATOMIC_SEQ_CST) == 0); /* off: never asked */
+
+    /* Approximate position from the Internet address (0.9.2): asked once,
+     * shown as a zone with its town, never a GPS or fixed position. */
+    c = *meshcore_map_config();
+    c.ip_position = true;
+    meshcore_map_set_config(&c);
+    meshcore_map_position_t pos;
+    for (int i = 0; i < 400; ++i) {
+        run(40);
+        meshcore_map_position(&pos);
+        if (pos.source == MESHCORE_MAP_POSITION_APPROX)
+            break;
+        struct timespec ms = {0, 2000000};
+        nanosleep(&ms, NULL);
+    }
+    CHECK(pos.source == MESHCORE_MAP_POSITION_APPROX && pos.point.latitude == 44.5 && strcmp(pos.place, "Marmande") == 0);
+    run(1500); /* the map glides there */
+    lv_refr_now(display);
+    CHECK(meshcore_map_snapshot(map, &snap) && snap.position == MESHCORE_MAP_POSITION_APPROX);
+    CHECK(strstr(snap.status, "POSITION APPROX. (INTERNET)") != NULL);
+    CHECK(fabs(snap.centre.latitude - 44.5) < 1e-3);
+    run(2000);
+    CHECK(__atomic_load_n(&locate_calls, __ATOMIC_SEQ_CST) == 1); /* once a session */
+    /* A GPS fix wins; lost, the zone comes back. Off: no position. */
+    meshcore_map_set_position((meshcore_geo_point_t){44.4985, 0.1660}, true);
+    meshcore_map_position(&pos);
+    CHECK(pos.source == MESHCORE_MAP_POSITION_GPS);
+    meshcore_map_gps_lost();
+    meshcore_map_position(&pos);
+    CHECK(pos.source == MESHCORE_MAP_POSITION_APPROX);
+    c.ip_position = false;
+    meshcore_map_set_config(&c);
+    meshcore_map_position(&pos);
+    CHECK(pos.source == MESHCORE_MAP_POSITION_NONE);
+    meshcore_map_forget_approx();
     lv_obj_delete(nav);
     meshcore_map_set_network(false);
     meshcore_keys_erase(meshcore_map_keys(), MESHCORE_KEY_GEOAPIFY);

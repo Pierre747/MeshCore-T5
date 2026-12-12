@@ -34,6 +34,13 @@ void meshcore_map_node_marker(lv_layer_t *layer, int32_t x, int32_t y, meshcore_
  * placed (placed[0..*count), kept within max) or leave clip; true if drawn. */
 bool meshcore_map_node_label(lv_layer_t *layer, int32_t x, int32_t y, const char *name, bool compact, bool stale,
                              lv_area_t *placed, unsigned int *count, unsigned int max, const lv_area_t *clip);
+/* The same in two steps (0.9.2): where the name goes and its text (cut with
+ * "…"), measured once per view; then drawn in each band LVGL renders. */
+#define MESHCORE_MAP_NODES_LABEL_SIZE (MESHCORE_MODEL_NAME_SIZE + 4)
+bool meshcore_map_node_label_place(int32_t x, int32_t y, const char *name, bool compact, lv_area_t *placed,
+                                   unsigned int *count, unsigned int max, const lv_area_t *clip,
+                                   char text[MESHCORE_MAP_NODES_LABEL_SIZE], lv_area_t *box);
+void meshcore_map_node_label_draw(lv_layer_t *layer, const lv_area_t *box, const char *text, bool compact, bool stale);
 /* Great-circle distance in metres. */
 double meshcore_map_distance_m(meshcore_geo_point_t a, meshcore_geo_point_t b);
 /* "à 850 m", "à 3,2 km", "à 128 km". */

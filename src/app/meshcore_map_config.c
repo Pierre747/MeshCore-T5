@@ -19,6 +19,7 @@ void meshcore_map_config_defaults(meshcore_map_config_t *c)
     c->zoom_min = 8; /* zooms 8 to 14 suit large areas (docs/MAPS.md) */
     c->zoom_max = 14;
     c->gps_enabled = true;
+    c->ip_position = true;
 }
 
 static unsigned int step(const unsigned int *steps, size_t n, unsigned int value, int dir)
@@ -132,9 +133,9 @@ size_t meshcore_map_config_write(const meshcore_map_config_t *config, char *out,
         snprintf(fixed, sizeof(fixed), "%.6f,%.6f", m.fixed.latitude, m.fixed.longitude);
     int n = snprintf(out, size,
                      "basemap=%s\nauto_cache=%d\ncache_mib=%u\noffline_only=%d\nprefetch=%d\nradius_km=%u\n"
-                     "zoom_min=%u\nzoom_max=%u\ngps=%d\nfixed=%s\n",
+                     "zoom_min=%u\nzoom_max=%u\ngps=%d\nfixed=%s\nip_position=%d\n",
                      m.basemap, m.auto_cache, m.cache_mib, m.offline_only, m.prefetch, m.radius_km, m.zoom_min,
-                     m.zoom_max, m.gps_enabled, fixed);
+                     m.zoom_max, m.gps_enabled, fixed, m.ip_position);
     if (n < 0 || (size_t)n >= size) {
         out[0] = '\0';
         return 0;
@@ -179,6 +180,8 @@ bool meshcore_map_config_set(meshcore_map_config_t *m, const char *k, const char
         m->prefetch = b;
     else if (strcmp(k, "gps") == 0 && flag_value(v, &b))
         m->gps_enabled = b;
+    else if (strcmp(k, "ip_position") == 0 && flag_value(v, &b))
+        m->ip_position = b;
     else if (strcmp(k, "cache_mib") == 0 && uint_value(v, 65536, &u))
         m->cache_mib = u;
     else if (strcmp(k, "radius_km") == 0 && uint_value(v, 1000, &u))

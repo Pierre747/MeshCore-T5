@@ -19,6 +19,9 @@ typedef struct {
     bool gps_enabled;           /* use the GPS module when there is one (on by default) */
     bool fixed_set;             /* a fixed position was typed */
     meshcore_geo_point_t fixed; /* ... here */
+    /* Approximate position from the Internet address (Geoapify, 0.9.2) when
+     * there is no better one: map only, never on the mesh. On by default. */
+    bool ip_position;
 } meshcore_map_config_t;
 
 void meshcore_map_config_defaults(meshcore_map_config_t *config);

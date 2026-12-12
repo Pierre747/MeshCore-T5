@@ -46,6 +46,10 @@ M5Stack (docs.m5stack.com/en/core/Tab5) et journaux série réels de la bêta
 
 ## Repères mesurés
 
+- 0.9.1 : carte en téléchargement, 2 images/s, tâche LVGL (priorité 1)
+  dépassée par les fils de décodage (priorité 5) ; RAM interne 54 Ko
+  après la carte. 0.9.2 : priorités inversées, piles des fils en PSRAM,
+  dessin de la carte une fois par vue (voir `FIRMWARE_TAB5.md`).
 - 0.3.4 : LVGL occupé à 89 %, environ une image toutes les 3 s (rotation par le
   processeur, animations).
 - 0.3.5 : LVGL 26 % en moyenne, 60 ms par image (radar), 41 Ko de RAM interne

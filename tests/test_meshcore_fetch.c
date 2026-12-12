@@ -88,6 +88,13 @@ static server_t server;
 static uint8_t tile_png[200000], watermark_png[200000];
 static size_t tile_size, watermark_size;
 
+/* Monotonic time of the threaded test, moved by hand (idle close). */
+static uint64_t idle_ms = 1000;
+static uint64_t idle_time(void *user)
+{
+    (void)user;
+    return __atomic_load_n(&idle_ms, __ATOMIC_SEQ_CST);
+}
 /* Connections closed by the threads that end (meshcore_http_release). */
 static unsigned int released;
 static void fake_release(void *context)
@@ -515,6 +522,7 @@ static void test_fetcher(void)
     f = meshcore_fetcher_create(&t, true);
     CHECK(f != NULL);
     meshcore_fetcher_set_clock(f, fixed_clock, NULL);
+    meshcore_fetcher_set_time(f, idle_time, NULL);
     meshcore_fetcher_set_key(f, MESHCORE_KEY_GEOAPIFY, GEO_KEY);
     meshcore_fetcher_set_online(f, true);
     server = (server_t){.script = S_SLOW, .max_age = -1};
@@ -543,6 +551,22 @@ static void test_fetcher(void)
         nanosleep(&ms, NULL);
     }
     CHECK(got);
+    /* Quiet for 20 s: each worker that worked closes its connection
+     * (0.9.2), once. */
+    unsigned int before_idle = __atomic_load_n(&released, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&idle_ms, __atomic_load_n(&idle_ms, __ATOMIC_SEQ_CST) + MESHCORE_FETCH_IDLE_CLOSE_MS + 1,
+                     __ATOMIC_SEQ_CST);
+    for (int i = 0; i < 3000 && __atomic_load_n(&released, __ATOMIC_SEQ_CST) == before_idle; ++i) {
+        struct timespec ms = {0, 1000000};
+        nanosleep(&ms, NULL);
+    }
+    {
+        struct timespec settle = {1, 200000000}; /* every worker woke at least twice */
+        nanosleep(&settle, NULL);
+    }
+    meshcore_fetcher_stats(f, &after);
+    unsigned int closed = __atomic_load_n(&released, __ATOMIC_SEQ_CST) - before_idle;
+    CHECK(closed >= 1 && closed <= MESHCORE_FETCH_WORKERS && after.idle_closed == closed);
     server.script = S_SLOW; /* destroyed while a request runs */
     uint64_t two = meshcore_fetch_pack(16, 3, 1);
     meshcore_fetcher_want(f, "geoapify/dark-matter", &two, 1);
